@@ -15,18 +15,19 @@
     "test:udtalk-monitor": "node tests/udtalk_service_properties.test.js && node tests/udtalk_monitor_api.test.js",
     "monitor:udtalk-service": "node scripts/check_udtalk_service_properties.js",
     "test:udtalk-claims": "node tests/udtalk_claim_access_control.test.js && node tests/udtalk_claim_receipt.test.js && node tests/udtalk_word_account_claims.test.js",
-    "test:security": "node tests/security_hardening.test.js && npm run test:mojidas-security",
+    "test:security": "npm run test:dependencies && node tests/security_hardening.test.js && npm run test:mojidas-security",
     "test:mojidas-security": "node tests/mojidas_security_policy.test.js",
     "mojidas:bill-corporate": "node scripts/bill_mojidas_corporate.js",
     "test:corporate-plans": "node tests/mojidas_corporate_plans.test.js && node tests/mojidas_corporate_plans_http.test.js",
     "test:corporate-billing": "node tests/mojidas_corporate_billing.test.js && node tests/mojidas_corporate_billing_http.test.js",
     "test:admin-audit": "node tests/admin_auth_audit.test.js && node tests/admin_auth_audit_api.test.js",
-    "test:admin-access": "node tests/admin_access_control.test.js"
+    "test:admin-access": "node tests/admin_access_control.test.js",
+    "test:dependencies": "node tests/dependency_security.test.js && node tests/firebase_dependency_integration.test.js"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.10.0",
     "@ffmpeg/ffmpeg": "^0.10.1",
-    "@google-cloud/firestore": "^9.3.1",
+    "@google-cloud/firestore": "^9.4.1",
     "@google-cloud/storage": "^8.4.0",
     "@line/bot-sdk": "^11.0.0",
     "cookie-parser": "~1.4.4",
@@ -40,7 +41,7 @@
     "i18n": "^0.14.1",
     "kuromoji": "^0.1.2",
     "morgan": "^1.12.1",
-    "multer": "^2.4.0",
+    "multer": "^2.5.0",
     "node-fetch": "^2.7.0",
     "ssl-express-www": "^3.0.8",
     "stripe": "^18.5.0"
