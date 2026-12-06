@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { claimDigest, OPERATION_PATTERN } = require('./recovery_confirmation');
 const firebaseAdmin = require('../firebase_admin');
 const { getFirestore } = require('../firestore');
 const { udtalkCollection, udtalkRootPath } = require('../udtalk_firestore');
@@ -171,28 +172,74 @@ class WordAccountClaimStore {
     }
   }
 
-  async sendRecovery(id) {
+  async recoveryDetails(id) {
     if (!ID_PATTERN.test(id)) throw new ClaimError('notFound', 404);
     const ref = this.collection().doc(id);
+    const snapshot = await ref.get();
+    if (!snapshot.exists) throw new ClaimError('notFound', 404);
+    const history = await ref.collection('recoveryMailEvents').orderBy('occurredAt', 'desc').limit(50).get();
+    return { claim: { ...snapshot.data(), id }, events: history.docs.map(doc => ({ ...doc.data(), id: doc.id })) };
+  }
+
+  async sendRecovery(id, { operationID, digest, actor } = {}) {
+    if (!ID_PATTERN.test(id)) throw new ClaimError('notFound', 404);
+    if (!OPERATION_PATTERN.test(operationID || '') || !actor?.email || !digest) {
+      throw new ClaimError('recoveryConfirmation', 403);
+    }
+    const ref = this.collection().doc(id);
+    const events = ref.collection('recoveryMailEvents');
+    const startRef = events.doc(`${operationID}-started`);
+    const resultRef = events.doc(`${operationID}-result`);
     const attemptedAt = this.now();
-    const claim = await this.firestoreProvider().runTransaction(async transaction => {
+    // 開始履歴と送信権を同じトランザクションで確保する。記録できなければ送らない。
+    const reservation = await this.firestoreProvider().runTransaction(async transaction => {
       const snapshot = await transaction.get(ref);
+      const previousStart = await transaction.get(startRef);
+      const previousResult = await transaction.get(resultRef);
       if (!snapshot.exists) throw new ClaimError('notFound', 404);
+      if (previousResult.exists) return { previous: previousResult.data() };
+      if (previousStart.exists) throw new ClaimError('recoveryBusy', 409);
       const data = snapshot.data();
+      if (claimDigest(data) !== digest) throw new ClaimError('recoveryChanged', 409);
       if (data.recoveryEmail?.status === 'sending') throw new ClaimError('recoveryBusy', 409);
-      transaction.update(ref, { recoveryEmail: { ...data.recoveryEmail, status: 'sending', attemptedAt } });
-      return data;
+      const audit = { operationID, actor, recipient: data.email, accountName: data.accountName };
+      transaction.create(startRef, { ...audit, status: 'sending', occurredAt: attemptedAt });
+      transaction.update(ref, { recoveryEmail: { status: 'sending', attemptedAt, operationID, actor } });
+      return { claim: data, audit };
     });
+    // 同じ確認画面からの再試行・並行送信・ブラウザーの再送信でも再びメールを送らない。
+    if (reservation.previous) {
+      if (reservation.previous.status !== 'sent') throw new ClaimError('recoverySend', 503);
+      return { sent: true };
+    }
+    let status;
     try {
       const mailer = this.mailer || new SendGridMailer({ fromName: 'UDトーク' });
-      await mailer.send(claimRecoveryMessage(claim.email));
+      await mailer.send(claimRecoveryMessage(reservation.claim.email));
+      status = 'sent';
     } catch (error) {
       const rejected = error.code === 'SENDGRID_NOT_CONFIGURED' || error.code === 'INVALID_EMAIL_MESSAGE'
         || (error.statusCode >= 400 && error.statusCode < 500);
-      await ref.update({ recoveryEmail: { ...claim.recoveryEmail, status: rejected ? 'failed' : 'unknown', attemptedAt } });
-      throw new ClaimError('recoverySend', 503);
+      status = rejected ? 'failed' : 'unknown';
     }
-    await ref.update({ recoveryEmail: { status: 'sent', attemptedAt, acceptedAt: this.now() } });
+    const occurredAt = this.now();
+    try {
+      await this.firestoreProvider().runTransaction(async transaction => {
+        // 履歴は追加のみ。後の再送で過去の操作者・結果を上書きしない。
+        transaction.create(resultRef, { ...reservation.audit, status, occurredAt });
+        transaction.update(ref, { recoveryEmail: {
+          status, attemptedAt, operationID, actor,
+          ...(status === 'sent' ? { acceptedAt: occurredAt } : { checkedAt: occurredAt }),
+        } });
+      });
+    } catch (_) {
+      // メール送信後にDBが停止しても、自動再送しない。開始履歴と照合できる情報だけ残す。
+      console.error('[UDTalkRecovery] ' + JSON.stringify({ claimID: id, operationID, status,
+        occurredAt: occurredAt.toISOString(), event: 'result_persistence_failed' }));
+      throw new ClaimError('recoverySave', 503);
+    }
+    if (status !== 'sent') throw new ClaimError('recoverySend', 503);
+    return { sent: true };
   }
 
   async list(after) {

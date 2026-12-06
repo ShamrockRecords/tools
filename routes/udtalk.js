@@ -1,6 +1,8 @@
 const express = require('express');
 const crypto = require('crypto');
 const multer = require('multer');
+const { claimRecoveryMessage } = require('../modules/email/udtalk_claim_receipt');
+const { issueConfirmation, verifyConfirmation, recoveryActor } = require('../modules/udtalk/recovery_confirmation');
 const { createMemoryRateLimiter } = require('../modules/auth/memory_rate_limiter');
 const { ClaimError, MAX_IMAGE_BYTES, WordAccountClaimStore } = require('../modules/udtalk/word_account_claim_store');
 
@@ -19,13 +21,18 @@ function createUdtalkRouter({ admin = false, store = defaultStore, rateLimitMax 
       'X-Robots-Tag': 'noindex, nofollow',
       'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     });
-    if (admin && !req.session.adminUser) return res.redirect('/admin');
+    if (admin && req.session.adminUser?.secondFactorVerified !== true) return res.redirect('/admin');
     return next();
   });
   const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
   const t = req => key => req.__(`udtalk.claim.${key}`);
   const currentStore = req => req.app.locals.udtalkWordAccountClaimStore || store;
 
+  const formatDate = value => {
+    const date = value?.toDate ? value.toDate() : new Date(value);
+    return new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'medium', timeZone: 'Asia/Tokyo' }).format(date);
+  };
+  const languageQuery = req => req.getLocale() === 'en' ? '?lang=en' : '';
   if (admin) {
     router.get('/', wrap(async (req, res) => {
       const result = await currentStore(req).list(req.query.after);
@@ -33,24 +40,33 @@ function createUdtalkRouter({ admin = false, store = defaultStore, rateLimitMax 
       return res.render('admin/udtalk-word-account-claims', {
         ...result, csrfToken: req.session.udtalkAdminToken, t: t(req), language: req.getLocale(), base: ADMIN_PATH, formPath: FORM_PATH,
         hasCursor: !!req.query.after,
-        formatDate(value) {
-          const date = value?.toDate ? value.toDate() : new Date(value);
-          return new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Tokyo' }).format(date);
-        },
+        formatDate,
       });
     }));
+    async function renderRecovery(req, res, confirm) {
+      const result = await currentStore(req).recoveryDetails(req.params.id);
+      if (!req.session.udtalkAdminToken) req.session.udtalkAdminToken = crypto.randomBytes(32).toString('hex');
+      return res.render('admin/udtalk-recovery-email', {
+        ...result, confirm, t: t(req), language: req.getLocale(), base: ADMIN_PATH,
+        csrfToken: req.session.udtalkAdminToken, formatDate,
+        confirmation: confirm ? issueConfirmation(req.session, req.params.id, result.claim) : '',
+        message: claimRecoveryMessage(result.claim.email),
+      });
+    }
+    router.get('/:id/recovery-email', wrap((req, res) => renderRecovery(req, res, true)));
+    router.get('/:id/recovery-email/history', wrap((req, res) => renderRecovery(req, res, false)));
     router.post('/:id/recovery-email', wrap(async (req, res) => {
-      if (!req.session.udtalkAdminToken || req.body.csrfToken !== req.session.udtalkAdminToken) {
-        return res.status(403).json({ error: t(req)('errors.formExpired') });
+      const confirmation = verifyConfirmation(req.session, req.params.id, req.body.confirmation);
+      if (!req.session.udtalkAdminToken || req.body.csrfToken !== req.session.udtalkAdminToken
+          || req.body.confirmed !== 'yes' || !confirmation) {
+        throw new ClaimError('recoveryConfirmation', 403);
       }
       try {
-        await currentStore(req).sendRecovery(req.params.id);
-        return res.json({ sent: true });
+        await currentStore(req).sendRecovery(req.params.id, { ...confirmation, actor: recoveryActor(req) });
       } catch (error) {
-        return res.status(error instanceof ClaimError ? error.status : 503).json({
-          error: t(req)(`errors.${error instanceof ClaimError ? error.key : 'recoverySave'}`),
-        });
+        throw error instanceof ClaimError ? error : new ClaimError('recoverySave', 503);
       }
+      return res.redirect(303, `${ADMIN_PATH}/${req.params.id}/recovery-email/history${languageQuery(req)}`);
     }));
     router.get('/:id/screenshot', wrap(async (req, res) => {
       const screenshot = await currentStore(req).screenshot(req.params.id);

@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="<%= language %>">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= t(confirm ? 'admin.recoveryConfirmTitle' : 'admin.recoveryHistory') %> | UDトーク</title>
+  <link rel="stylesheet" href="/stylesheets/udtalk-word-account-claim.css">
+</head>
+<body>
+  <% const langQuery = language === 'en' ? '?lang=en' : ''; const recoveryPath = base + '/' + claim.id + '/recovery-email'; %>
+  <main class="admin-container recovery-container">
+    <header class="page-heading">
+      <a href="<%= base + langQuery %>" autofocus><%= t('admin.recoveryBack') %></a>
+      <h1><%= t(confirm ? 'admin.recoveryConfirmTitle' : 'admin.recoveryHistory') %></h1>
+    </header>
+    <section class="panel">
+      <dl class="recovery-summary">
+        <dt><%= t('accountName') %></dt><dd><%= claim.accountName %></dd>
+        <dt><%= t('email') %></dt><dd><%= claim.email %></dd>
+        <dt><%= t('complete.receipt') %></dt><dd><%= claim.id %></dd>
+      </dl>
+      <% if (confirm) { %>
+        <p><%= t('admin.recoveryNotice') %></p>
+        <% if (claim.recoveryEmail) { %><p class="error-message"><%= t('admin.recoveryRepeatWarning') %></p><% } %>
+        <h2><%= t('admin.recoveryMessage') %></h2>
+        <p><strong><%= message.subject %></strong></p>
+        <pre class="recovery-message"><%= message.text %></pre>
+        <% if (claim.recoveryEmail?.status === 'sending') { %>
+          <p class="error-message"><%= t('errors.recoveryBusy') %></p>
+        <% } else { %>
+          <form class="recovery-confirm-form" method="post" action="<%= recoveryPath + langQuery %>">
+            <input type="hidden" name="csrfToken" value="<%= csrfToken %>">
+            <input type="hidden" name="confirmation" value="<%= confirmation %>">
+            <label class="recovery-check"><input type="checkbox" name="confirmed" value="yes" required> <span><%= t('admin.recoveryAcknowledge') %></span></label>
+            <div class="recovery-confirm-actions">
+              <a href="<%= base + langQuery %>"><%= t('admin.recoveryCancel') %></a>
+              <button type="submit"><%= t('admin.recoveryConfirmSend') %></button>
+            </div>
+          </form>
+        <% } %>
+      <% } else { %>
+        <a href="<%= recoveryPath + langQuery %>"><%= t('admin.recoveryReview') %></a>
+      <% } %>
+    </section>
+    <section class="panel recovery-history">
+      <h2><%= t('admin.recoveryHistory') %></h2>
+      <p class="hint"><%= t('admin.recoveryHistoryNotice') %></p>
+      <% if (!events.length) { %><p><%= t('admin.recoveryNoHistory') %></p><% } %>
+      <% if (claim.recoveryEmail && !claim.recoveryEmail.operationID) { %>
+        <p><%= t('admin.recoveryLegacy') %> <%= claim.recoveryEmail.attemptedAt ? formatDate(claim.recoveryEmail.attemptedAt) : '' %></p>
+      <% } %>
+      <% if (events.length) { %>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="<%= t('admin.recoveryHistory') %>">
+          <table><thead><tr>
+            <th><%= t('admin.recoveryTime') %></th><th><%= t('admin.recoveryActor') %></th>
+            <th><%= t('admin.recoveryResult') %></th><th><%= t('admin.recoverySource') %></th>
+          </tr></thead><tbody>
+            <% events.forEach(event => { %><tr>
+              <td><%= formatDate(event.occurredAt) %></td>
+              <td><%= event.actor.email %><br><span class="hint"><%= event.recipient %></span></td>
+              <td><%= t(event.status === 'sending' ? 'admin.recoveryStarted' : 'admin.receiptStatus.' + event.status) %><br><span class="hint"><%= event.operationID %></span></td>
+              <td><%= event.actor.ip || '—' %><br><span class="hint"><%= event.actor.userAgent || '—' %></span></td>
+            </tr><% }); %>
+          </tbody></table>
+        </div>
+      <% } %>
+    </section>
+  </main>
+</body>
+</html>

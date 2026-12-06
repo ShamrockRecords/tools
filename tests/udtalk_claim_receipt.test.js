@@ -1,4 +1,6 @@
 const assert = require('assert');
+const crypto = require('crypto');
+const { claimDigest } = require('../modules/udtalk/recovery_confirmation');
 const { SendGridMailer, SendGridMailerError } = require('../modules/email/sendgrid_mailer');
 const { WordAccountClaimStore } = require('../modules/udtalk/word_account_claim_store');
 const { createFixture, validClaim, screenshot } = require('./fixtures/udtalk_claim_fixture');
@@ -119,9 +121,12 @@ async function main() {
   const started = new Promise(resolve => { recoveryStarted = resolve; });
   const release = new Promise(resolve => { releaseRecovery = resolve; });
   recovery.store.mailer = { send: async message => { recovery.deliveries.push(message); recoveryStarted(); await release; } };
-  const firstRecovery = recovery.store.sendRecovery(id);
+  const options = fixture => ({ operationID: crypto.randomBytes(16).toString('hex'),
+    digest: claimDigest(fixture.records.get(id)), actor: { email: 'admin@example.com', ip: '192.0.2.1', userAgent: 'Fixture', loginAttemptID: 'fixture-login' } });
+  const firstOptions = options(recovery);
+  const firstRecovery = recovery.store.sendRecovery(id, firstOptions);
   await started;
-  await assert.rejects(recovery.store.sendRecovery(id), /recoveryBusy/);
+  await assert.rejects(recovery.store.sendRecovery(id, options(recovery)), /recoveryBusy/);
   releaseRecovery();
   await firstRecovery;
   assert.equal(recovery.deliveries.length, 1, '並行クリックでも1通');
@@ -131,11 +136,13 @@ async function main() {
   assert(recoveryMessage.text.includes('「パスワードを忘れてしまった方は」'));
   for (const value of [validClaim.accountName, validClaim.word1, validClaim.email, id, 'https://']) assert(!recoveryMessage.text.includes(value));
   assert.equal(recovery.records.get(id).recoveryEmail.status, 'sent');
-  await recovery.store.sendRecovery(id);
+  await recovery.store.sendRecovery(id, firstOptions);
+  assert.equal(recovery.deliveries.length, 1, '同じ操作の再試行は再送しない');
+  await recovery.store.sendRecovery(id, options(recovery));
   assert.equal(recovery.deliveries.length, 2, '明示的な再送は送れる');
   const recoveryFailed = createFixture({ mailer: { send: async () => { throw new SendGridMailerError('SENDGRID_REQUEST_FAILED', '拒否', 403); } } });
   recoveryFailed.records.set(id, { ...legacy });
-  await assert.rejects(recoveryFailed.store.sendRecovery(id), /recoverySend/);
+  await assert.rejects(recoveryFailed.store.sendRecovery(id, options(recoveryFailed)), /recoverySend/);
   assert.equal(recoveryFailed.records.get(id).recoveryEmail.status, 'failed');
   await assert.rejects(recovery.store.sendRecovery('invalid'), /notFound/);
   console.log('UDTalk受付メール: 宛先・共通送り元・本文・並行再送・再起動・送信障害・保存障害・過去申請の保全を確認しました。');

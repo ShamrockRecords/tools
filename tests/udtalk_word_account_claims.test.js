@@ -182,15 +182,53 @@ async function main() {
     assert(list.headers['cache-control'].includes('no-store'));
     const recoveryPath = `${ADMIN}/${body.formToken}/recovery-email`;
     assert.equal((await request(server, recoveryPath, { method: 'POST' })).status, 302);
-    const sendRecovery = csrfToken => request(server, recoveryPath, { method: 'POST', cookie: login.cookie,
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, data: Buffer.from(new URLSearchParams({ csrfToken }).toString()) });
-    assert.equal((await sendRecovery('invalid')).status, 403);
-    const csrfToken = list.text.match(/name="csrfToken" value="([a-f0-9]+)"/)[1];
-    assert.equal((await sendRecovery(csrfToken)).status, 200);
+    assert(!list.text.includes('method="post"'), '一覧から直接送信しない');
+    assert.equal((await request(server, recoveryPath)).status, 302);
+    assert.equal((await request(server, `${recoveryPath}/history`)).status, 302);
+    const confirmationPage = await request(server, recoveryPath, { cookie: login.cookie });
+    assert.equal(confirmationPage.status, 200);
+    assert(confirmationPage.text.includes('復旧完了メールの送信確認'));
+    assert(confirmationPage.text.includes('owner@example.com'));
+    assert(!confirmationPage.text.includes('<script>alert(1)</script>'));
+    assert.equal(httpFixture.deliveries.length, 1, '表示だけでは送信しない');
+    const csrfToken = confirmationPage.text.match(/name="csrfToken" value="([a-f0-9]+)"/)[1];
+    const confirmation = confirmationPage.text.match(/name="confirmation" value="([^"]+)"/)[1];
+    const sendRecovery = (fields, target = recoveryPath, cookie = login.cookie) => request(server, target, {
+      method: 'POST', cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Recovery fixture', 'X-Forwarded-For': '192.0.2.99' },
+      data: Buffer.from(new URLSearchParams(fields).toString()),
+    });
+    const fields = { csrfToken, confirmation, confirmed: 'yes' };
+    for (const invalid of [{ csrfToken }, { ...fields, confirmed: '' }, { ...fields, csrfToken: 'invalid' },
+      { ...fields, confirmation: confirmation + 'tampered' }]) assert.equal((await sendRecovery(invalid)).status, 403);
+    assert.equal((await sendRecovery(fields, `${ADMIN}/${'b'.repeat(64)}/recovery-email`)).status, 403);
+    assert.equal((await sendRecovery(fields, recoveryPath, form.cookie)).status, 302);
+    assert.equal(httpFixture.deliveries.length, 1);
+    assert.equal((await sendRecovery({ ...fields, actor: 'forged@example.com', email: 'other@example.com' })).status, 303);
+    assert.equal(httpFixture.deliveries.length, 2);
+    assert.equal(httpFixture.deliveries[1].to, validClaim.email);
+    const events = (await httpFixture.store.recoveryDetails(body.formToken)).events;
+    assert.equal(events.length, 2);
+    for (const event of events) {
+      assert.equal(event.actor.email, process.env.ADMIN_EMAIL);
+      assert.equal(event.actor.ip, '127.0.0.1', '未信頼の転送ヘッダーで接続元を偽装できない');
+      assert.equal(event.actor.userAgent, 'Recovery fixture');
+      assert(event.actor.loginAttemptID);
+      assert(!JSON.stringify(event).includes(confirmation));
+      assert(!JSON.stringify(event).includes(csrfToken));
+    }
+    const history = await request(server, `${recoveryPath}/history`, { cookie: login.cookie });
+    for (const text of ['送信履歴', 'admin@example.com', '127.0.0.1', '送信受付済み']) assert(history.text.includes(text));
+    assert(!history.text.includes('method="post"'));
+    assert.equal((await sendRecovery(fields)).status, 303);
+    assert.equal(httpFixture.deliveries.length, 2, '同じ確認からの再送信は重複させない');
     const sentList = await request(server, ADMIN, { cookie: login.cookie });
-    assert(sentList.text.includes('再送'));
     assert(sentList.text.includes('送信済み'));
-    assert.equal((await sendRecovery(csrfToken)).status, 200);
+    const resendPage = await request(server, recoveryPath + '?lang=en', { cookie: login.cookie });
+    assert(resendPage.text.includes('Confirm recovery email'));
+    assert(resendPage.text.includes('A send operation already exists'));
+    const resend = resendPage.text.match(/name="confirmation" value="([^"]+)"/)[1];
+    assert.equal((await sendRecovery({ ...fields, confirmation: resend })).status, 303);
+    assert.equal(httpFixture.deliveries.length, 3, '新しい確認画面では明示的に再送できる');
     const image = await request(server, `${ADMIN}/${body.formToken}/screenshot`, { cookie: login.cookie });
     assert.equal(image.status, 200);
     assert.equal(image.headers['content-type'], 'image/png');

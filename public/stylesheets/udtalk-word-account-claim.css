@@ -94,6 +94,20 @@ td:first-child { min-width: 180px; }
 .screenshot-example { margin: 16px 0 20px; }
 .screenshot-example img { display: block; width: 240px; max-width: 100%; height: auto; border: 1px solid #dfe7ec; border-radius: 7px; }
 
-.recovery-mail-form { display: inline-block; margin-left: 8px; vertical-align: middle; }
+/* 送信は確認画面へ移動してから実行する。詳細ボタンと送信操作を区別する。 */
+.recovery-review-link, .recovery-history-link { display: inline-block; margin-left: 12px; font-size: 13px; }
+.recovery-summary { display: grid; grid-template-columns: auto 1fr; gap: 12px 24px; }
+.recovery-summary dd { margin: 0; overflow-wrap: anywhere; }
+.recovery-message { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: #f3f6f8; padding: 20px; border-radius: 7px; }
+.recovery-check { display: flex; align-items: flex-start; gap: 10px; }
+.recovery-check input { width: auto; margin-top: 6px; flex: none; }
+.recovery-confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 32px; margin-top: 24px; }
+.recovery-confirm-actions button { width: auto; margin: 0; }
+.recovery-history { margin-top: 24px; }
+@media (max-width: 600px) {
+  .recovery-summary { grid-template-columns: 1fr; gap: 6px; }
+  .recovery-summary dd { margin-bottom: 12px; }
+  .recovery-confirm-actions { flex-wrap: wrap; }
+}
 .recovery-mail-status { display: block; white-space: normal; max-width: 280px; }
 .recovery-mail-status:empty { display: none; }
