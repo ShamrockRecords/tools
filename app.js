@@ -75,6 +75,10 @@ var createMojidasStripeWebhookHandler = require('./modules/billing/mojidas_strip
 //var signinRouter = require('./routes/signin');
 
 var app = express();
+// 管理者認証は監視対象IPの設定に関係なく記録する。
+app.locals.adminAuthAudit = new (require('./modules/auth/admin_auth_audit').AdminAuthAudit)({
+  persistent: process.env.NODE_ENV !== 'test' && firebaseAdmin.apps.length > 0,
+});
 // 対象IPの管理・法人画面への探索も記録する。Mojidas routerとの二重記録はしない。
 app.use(require('./modules/auth/mojidas_security_policy').mojidasSecurityPolicy.observe);
 

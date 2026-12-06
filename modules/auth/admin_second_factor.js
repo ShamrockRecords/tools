@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { auditAdminAuth } = require('./admin_auth_audit');
 const { getFirestore } = require('../firestore');
 const { mojidasCollection } = require('../mojidas_firestore');
 const IDLE_MS = 3 * 24 * 60 * 60 * 1000;
@@ -65,6 +66,10 @@ function adminActivity(req, res, next) {
   if (user) {
     if (user.secondFactorVerified !== true || !Number.isFinite(user.lastAccessAt)
       || now - user.lastAccessAt >= IDLE_MS || user.lastAccessAt > now) {
+      // 非同期の保存待ちでアクセス可否の判定を遅らせず、削除前の試行IDを記録する。
+      void auditAdminAuth(req, 'session_expired',
+        user.secondFactorVerified === true && Number.isFinite(user.lastAccessAt) && now >= user.lastAccessAt
+          ? 'idle_timeout' : 'invalid_session');
       delete req.session.adminUser;
       req.session.adminError = '再度ログインしてください。';
     } else {

@@ -6,6 +6,7 @@ const {
   createAdminCredentialVerifier,
 } = require('../modules/auth/admin_credentials');
 const { createMemoryRateLimiter } = require('../modules/auth/memory_rate_limiter');
+const { auditAdminAuth, auditAttemptID, beginAdminAuthAttempt } = require('../modules/auth/admin_auth_audit');
 const mojidasAdminUserStore = require('../modules/auth/mojidas_admin_user_store');
 const mojidasPaidBalanceStore = require('../modules/billing/mojidas_paid_balance_store');
 const mojidasCorporateInvoiceStore = require('../modules/billing/mojidas_corporate_invoice_store');
@@ -28,7 +29,8 @@ const adminLoginRateLimit = createMemoryRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 10,
   keyPrefix: 'server-admin-login',
-  onLimit(req, res, retryAfterSeconds) {
+  async onLimit(req, res, retryAfterSeconds) {
+    await auditAdminAuth(req, 'rate_limited', 'attempt_limit');
     req.session.adminError = `ログイン試行回数が多すぎます。約${Math.ceil(retryAfterSeconds / 60)}分後にお試しください。`;
     return res.redirect('/admin');
   },
@@ -72,10 +74,13 @@ async function createAdminSession(adminUser, req, res) {
     email: adminUser.email,
     signedInAt: new Date().toISOString(),
     secondFactorVerified: true,
+    auditAttemptID: auditAttemptID(req),
     lastAccessAt: req.app.locals.adminAuthNow ? req.app.locals.adminAuthNow() : Date.now(),
   };
   req.session.cookie.maxAge = SESSION_DURATION_MS;
   res.clearCookie(LEGACY_FIREBASE_COOKIE_NAME);
+  // 認証コードの確認と、ログイン済みセッションの保存成功を区別する。
+  await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
 }
 
 async function verifyAdminCredentials(email, password) {
@@ -535,11 +540,12 @@ router.post('/mojidas-users/:uid/invited-unlimited', ensureAdmin, async function
   }
 });
 
-router.post('/login', adminLoginRateLimit, async function (req, res) {
+router.post('/login', beginAdminAuthAttempt, adminLoginRateLimit, async function (req, res) {
   const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
   const password = typeof req.body.password === 'string' ? req.body.password : '';
 
   if (!email || !password) {
+    await auditAdminAuth(req, 'password_rejected', 'missing_credentials');
     req.session.adminError = 'メールアドレスとパスワードを入力してください。';
     return res.redirect('/admin');
   }
@@ -547,9 +553,11 @@ router.post('/login', adminLoginRateLimit, async function (req, res) {
   try {
     const adminUser = await verifyAdminCredentials(email, password);
     if (!adminUser) {
+      await auditAdminAuth(req, 'password_rejected', 'invalid_credentials');
       req.session.adminError = 'メールアドレスまたはパスワードが正しくありません。';
       return res.redirect('/admin');
     }
+    await auditAdminAuth(req, 'password_verified');
 
     if (req.session.adminPending) await req.app.locals.adminChallengeStore.remove(req.session.adminPending.id);
     await regenerateSession(req);
@@ -561,14 +569,20 @@ router.post('/login', adminLoginRateLimit, async function (req, res) {
       await mailer.send({ to: adminUser.email, subject: '管理ログインの認証コード',
         text: `管理ログインの認証コードは ${challenge.code} です。\n\n有効期限は10分です。心当たりがない場合は、このメールを破棄してください。`,
       });
+      await auditAdminAuth(req, 'code_sent');
     } catch (error) {
+      await auditAdminAuth(req, 'code_send_failed', 'mail_error');
       await store.remove(challenge.id);
       throw error;
     }
-    req.session.adminPending = { id: challenge.id, csrf: crypto.randomBytes(32).toString('hex') };
+    req.session.adminPending = {
+      id: challenge.id, csrf: crypto.randomBytes(32).toString('hex'), auditAttemptID: auditAttemptID(req),
+    };
     req.session.cookie.maxAge = CODE_MS;
     return res.redirect('/admin');
   } catch (error) {
+    await auditAdminAuth(req, 'login_failed', error instanceof AdminAuthConfigurationError
+      ? 'configuration_error' : 'internal_error');
     req.session.adminError = error instanceof AdminAuthConfigurationError
       ? '管理者ログインのサーバー設定が完了していません。'
       : 'ログインに失敗しました。';
@@ -579,30 +593,47 @@ router.post('/login', adminLoginRateLimit, async function (req, res) {
 router.post('/verify-code', adminLoginRateLimit, async function (req, res) {
   const pending = req.session.adminPending;
   if (!pending || typeof req.body.csrf !== 'string' || req.body.csrf !== pending.csrf) {
+    await auditAdminAuth(req, 'code_rejected', pending ? 'csrf_rejected' : 'challenge_missing');
     return res.status(403).send('認証画面を開き直してください。');
   }
+  // セッションIDを再生成しても、認証前後の記録は同じ試行IDで追える。
+  auditAttemptID(req);
   try {
     const user = await req.app.locals.adminChallengeStore.consume(pending.id, String(req.body.code || ''));
     if (!user) {
+      await auditAdminAuth(req, 'code_rejected', 'invalid_expired_or_exhausted_code');
       req.session.adminError = '認証コードが正しくないか、有効期限または入力回数の上限を超えています。';
       return res.redirect('/admin');
     }
+    await auditAdminAuth(req, 'code_verified');
     await createAdminSession(user, req, res);
+    await auditAdminAuth(req, 'login_succeeded');
     return res.redirect('/admin');
   } catch (error) {
+    await auditAdminAuth(req, 'login_failed', 'session_error');
     req.session.adminError = '認証に失敗しました。もう一度ログインしてください。';
     delete req.session.adminPending;
+    delete req.session.adminUser;
     return res.redirect('/admin');
   }
 });
 
-router.post('/cancel-code', function (req, res, next) {
+router.post('/cancel-code', async function (req, res, next) {
   const pending = req.session.adminPending;
-  if (!pending || req.body.csrf !== pending.csrf) return res.sendStatus(403);
-  req.app.locals.adminChallengeStore.remove(pending.id).then(() => {
+  if (!pending || req.body.csrf !== pending.csrf) {
+    await auditAdminAuth(req, 'challenge_cancel_failed', pending ? 'csrf_rejected' : 'challenge_missing');
+    return res.sendStatus(403);
+  }
+  auditAttemptID(req);
+  try {
+    await req.app.locals.adminChallengeStore.remove(pending.id);
     delete req.session.adminPending;
+    await auditAdminAuth(req, 'challenge_cancelled');
     return res.redirect('/admin');
-  }).catch(next);
+  } catch (error) {
+    await auditAdminAuth(req, 'challenge_cancel_failed', 'internal_error');
+    return next(error);
+  }
 });
 
 router.post('/bulk-mail', ensureAdmin, async function (req, res) {
@@ -704,11 +735,15 @@ router.post('/bulk-mail', ensureAdmin, async function (req, res) {
 });
 
 router.post('/logout', async function (req, res) {
+  const wasLoggedIn = Boolean(req.session.adminUser);
+  auditAttemptID(req);
   try {
     await destroySession(req);
   } catch (error) {
+    await auditAdminAuth(req, 'logout_failed', 'session_error');
     return res.status(500).json({ result: false });
   }
+  await auditAdminAuth(req, 'logout_succeeded', wasLoggedIn ? undefined : 'not_logged_in');
 
   res.clearCookie('connect.sid');
   res.clearCookie(LEGACY_FIREBASE_COOKIE_NAME);
