@@ -82,6 +82,10 @@ app.locals.adminAuthAudit = new (require('./modules/auth/admin_auth_audit').Admi
 // 対象IPの管理・法人画面への探索も記録する。Mojidas routerとの二重記録はしない。
 app.use(require('./modules/auth/mojidas_security_policy').mojidasSecurityPolicy.observe);
 
+// 認証・セッション読込・メール送信より先に、すべての管理者機能を停止する。
+app.use(['/admin', '/youyaku', '/line/debug', '/lineKyodoshi/debug'],
+  require('./modules/auth/admin_access_control').blockSuspendedAdminAccess);
+
 // Mojidas用ホストのトップだけ公式サイトへ案内する。APIやtools側のトップは維持する。
 app.get('/', function (req, res, next) {
   const host = String(req.get('host') || '').toLowerCase();

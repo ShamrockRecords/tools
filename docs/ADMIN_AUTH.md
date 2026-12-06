@@ -16,6 +16,31 @@
 
 これによりFirebase Authentication上の利用者はMojidasアプリのアカウント専用として扱えます。
 
+## 管理者アクセスの緊急停止（2026-12-06）
+
+`modules/auth/admin_access_control.js` の `ADMIN_ACCESS_SUSPENDED = true` により、
+`/admin` 全体・`/youyaku`・`/line/debug`・`/lineKyodoshi/debug` はHTTP 503を返します。
+認証処理・Firestoreのセッション読込・メール送信より前に停止するため、
+ログイン済みの利用者も操作できず、ログインや認証コード送信も実行されません。
+拒否したアクセスは `access_suspended` / `emergency_shutdown` として既存の監査記録へ残します。
+環境変数やリクエストで停止を解除する入口はありません。
+`NODE_ENV=test` の回帰テストだけが `app.locals.adminAccessTestEnabled = true` で通常経路を検証します。
+
+標準Cookie `connect.sid` の署名鍵は、`SESSION_SECRET` を鍵、
+`ADMIN_SESSION_VERSION` を入力とするHMAC-SHA256から導出します。
+旧署名を検証鍵として残さないため、停止前の全管理者Cookieと認証コード入力待ちCookieは
+再利用できません。再開時にもこの署名世代を維持し、旧方式へ戻さないでください。
+Firestoreのセッション・認証待ちレコードは一括削除せず、調査用に保持します
+（既存の有効期限・TTL設定は引き続き適用されます）。
+
+販売店・法人の専用Cookieと招待情報の暗号鍵、Mojidasアプリの認証は変更しません。
+ただし標準Cookieを共用する公開申請フォームの受付表示・フォーム状態や表示言語は
+引き継がれないため、開いたままの申請フォームは再読込が必要です。保存済み申請は削除しません。
+
+再開は不審操作の確認と管理者認証情報の更新後、明示的な依頼に基づいて
+`ADMIN_ACCESS_SUSPENDED` を変更してデプロイします。停止前のリリースへのロールバックは
+管理者アクセスと旧署名を復活させるので避けてください。
+
 ## 必須環境変数
 
 | 変数名 | 用途 |
@@ -43,7 +68,7 @@
 3. 出力された値を`ADMIN_PASSWORD_HASH`へ設定します。
 4. `ADMIN_EMAIL`と`SESSION_SECRET`も設定してサーバーを再起動します。
 
-パスワードを変更するときは新しいハッシュへ差し替えます。既存セッションも直ちに失効させたい場合は、同時に`SESSION_SECRET`を新しいランダム値へ変更してください。
+パスワードを変更するときは新しいハッシュへ差し替えます。管理者の既存セッションも失効させる場合は、`ADMIN_SESSION_VERSION`を新しい値に更新して全インスタンスへ反映します。共通の`SESSION_SECRET`は法人招待情報の暗号化にも使用するため、管理者だけの失効目的では変更しません。
 
 ## ログイン処理
 

@@ -1,10 +1,13 @@
 const session = require('express-session');
 const { PersistentSessionStore } = require('./persistent_session_store');
+const { adminSessionSecret } = require('./admin_access_control');
 
 function createWebSessions(options, { persistent = false, firestoreProvider } = {}) {
   const makeStore = scope => persistent
     ? new PersistentSessionStore({ scope, firestoreProvider }) : new session.MemoryStore();
-  const standardSession = session({ ...options, store: options.store || makeStore('admin') });
+  // 共通のSESSION_SECRETを変更せず、標準Cookieだけを新しい署名世代へ切り替える。
+  const standardSession = session({ ...options, secret: adminSessionSecret(options.secret),
+    store: options.store || makeStore('admin') });
   // 販売店専用のCookie・ストアを使用し、管理者セッションを共有しない。
   const partnerSession = session({
     ...options,

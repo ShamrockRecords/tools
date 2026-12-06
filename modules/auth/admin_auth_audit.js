@@ -10,12 +10,12 @@ const EVENTS = new Set([
   'password_rejected', 'password_verified', 'code_sent', 'code_send_failed',
   'code_rejected', 'code_verified', 'login_succeeded', 'login_failed',
   'rate_limited', 'challenge_cancelled', 'challenge_cancel_failed',
-  'logout_succeeded', 'logout_failed', 'session_expired',
+  'logout_succeeded', 'logout_failed', 'session_expired', 'access_suspended',
 ]);
 const REASONS = new Set([
   'missing_credentials', 'invalid_credentials', 'configuration_error', 'internal_error',
   'mail_error', 'challenge_missing', 'csrf_rejected', 'invalid_expired_or_exhausted_code',
-  'session_error', 'attempt_limit', 'idle_timeout', 'invalid_session', 'not_logged_in',
+  'session_error', 'attempt_limit', 'idle_timeout', 'invalid_session', 'not_logged_in', 'emergency_shutdown',
 ]);
 
 function auditContext(req) {

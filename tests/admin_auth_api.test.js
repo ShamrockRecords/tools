@@ -9,6 +9,8 @@ process.env.ADMIN_EMAIL = 'admin@example.com';
 process.env.ADMIN_PASSWORD_HASH = createAdminPasswordHash('correct horse battery staple');
 
 const app = require('../app');
+// 緊急停止は別テストで検証し、ここでは従来の認証・権限制御を検証する。
+app.locals.adminAccessTestEnabled = true;
 let loginCode;
 let failLoginMail = false;
 app.locals.adminLoginMailer = { async send(message) {
