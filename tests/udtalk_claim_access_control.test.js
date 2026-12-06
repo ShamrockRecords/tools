@@ -54,14 +54,12 @@ async function main() {
     assert.equal(english.text, 'Application submissions are temporarily suspended.');
     assert.equal(submitted, 0); assert.equal(sessionReads, 0);
 
-    assert.equal((await request(server, '/admin')).status, 503);
+    assert.equal((await request(server, '/admin')).status, 200);
     assert.equal((await request(server, '/admin/udtalk-word-account-claims/' + 'a'.repeat(64) + '/recovery-email',
-      { method: 'POST', cookie })).status, 503);
+      { method: 'POST', cookie })).status, 302);
     assert.equal(recoverySent, 0);
-    // 管理者用の回帰テスト指定で公開フォームの停止が解除されない。
-    app.locals.adminAccessTestEnabled = true;
+    // 管理者ログインの復旧で公開フォームの停止が解除されない。
     assert.equal((await request(server, paths[0])).status, 503);
-    app.locals.adminAccessTestEnabled = false;
     for (const path of ['/partners', '/corporate']) assert.equal((await request(server, path)).status, 200);
 
     process.env.NODE_ENV = 'production';
@@ -70,7 +68,7 @@ async function main() {
       { set() {}, status(value) { status = value; return this; }, type() { return this; }, send() {} },
       () => { next = true; });
     assert.equal(status, 503); assert(!next);
-    console.log('公開申請の停止: 全メソッド・旧フォーム送信・画像/本文解析前の拒否、日英案内、保存/メール停止、管理者停止維持と販売店/法人の継続を確認');
+    console.log('公開申請の停止: 全メソッド・旧フォーム送信・画像/本文解析前の拒否、日英案内、保存/メール停止、管理者ログイン復旧と販売店/法人の継続を確認');
   } finally {
     process.env.NODE_ENV = 'test';
     session.MemoryStore.prototype.get = originalGet;

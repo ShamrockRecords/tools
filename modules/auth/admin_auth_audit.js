@@ -11,11 +11,13 @@ const EVENTS = new Set([
   'code_rejected', 'code_verified', 'login_succeeded', 'login_failed',
   'rate_limited', 'challenge_cancelled', 'challenge_cancel_failed',
   'logout_succeeded', 'logout_failed', 'session_expired', 'access_suspended',
+  'password_changed', 'password_change_rejected', 'password_change_failed',
 ]);
 const REASONS = new Set([
   'missing_credentials', 'invalid_credentials', 'configuration_error', 'internal_error',
   'mail_error', 'challenge_missing', 'csrf_rejected', 'invalid_expired_or_exhausted_code',
   'session_error', 'attempt_limit', 'idle_timeout', 'invalid_session', 'not_logged_in', 'emergency_shutdown',
+  'credentials_changed', 'invalid_password',
 ]);
 
 function auditContext(req) {
@@ -81,7 +83,7 @@ class AdminAuthAudit {
       sourceIP: isIP(address) ? address : null,
       userAgent: String(req.get?.('User-Agent') || '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 200),
       method: ['GET', 'POST'].includes(req.method) ? req.method : null,
-      route: /^\/admin\/(login|verify-code|cancel-code|logout)\/?$/.test(pathname)
+      route: /^\/admin\/(login|verify-code|cancel-code|logout|password)\/?$/.test(pathname)
         ? pathname.replace(/\/$/, '') : null,
     };
     // 要求本文、入力メール、Cookie、セッションID、コードID、例外は渡さない。

@@ -112,8 +112,6 @@ async function main() {
   process.env.ADMIN_EMAIL = 'admin@example.com';
   process.env.ADMIN_PASSWORD_HASH = require('../modules/auth/admin_credentials').createAdminPasswordHash('fixture-password-1234');
   const app = require('../app');
-  // 緊急停止は別テストで検証し、ここでは従来の認証・権限制御を検証する。
-  app.locals.adminAccessTestEnabled = true;
   app.locals.udtalkClaimAccessTestEnabled = true;
   let loginCode;
   app.locals.adminLoginMailer = { async send(message) { loginCode = message.text.match(/\d{6}/)[0]; } };

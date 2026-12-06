@@ -21,7 +21,8 @@
     "test:corporate-plans": "node tests/mojidas_corporate_plans.test.js && node tests/mojidas_corporate_plans_http.test.js",
     "test:corporate-billing": "node tests/mojidas_corporate_billing.test.js && node tests/mojidas_corporate_billing_http.test.js",
     "test:admin-audit": "node tests/admin_auth_audit.test.js && node tests/admin_auth_audit_api.test.js",
-    "test:admin-access": "node tests/admin_access_control.test.js",
+    "test:admin-access": "node tests/admin_access_control.test.js && npm run test:admin-password",
+    "test:admin-password": "node tests/admin_credential_store.test.js && node tests/admin_password_api.test.js",
     "test:dependencies": "node tests/dependency_security.test.js && node tests/firebase_dependency_integration.test.js"
   },
   "dependencies": {

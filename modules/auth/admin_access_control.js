@@ -1,8 +1,8 @@
 const crypto = require('crypto');
 const { auditAdminAuth } = require('./admin_auth_audit');
 
-// 緊急停止中。再開には原因確認・認証情報更新後の明示的なコード変更が必要。
-const ADMIN_ACCESS_SUSPENDED = true;
+// ユーザーの依頼により通常ログインを復旧。署名世代は維持し、旧Cookieは復活させない。
+const ADMIN_ACCESS_SUSPENDED = false;
 // 再開時にも戻さない。停止前のCookie・認証コード入力待ちを復活させないための世代。
 const ADMIN_SESSION_VERSION = 'admin-session-2026-12-06-v1';
 

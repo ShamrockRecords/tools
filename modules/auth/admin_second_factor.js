@@ -17,10 +17,11 @@ class AdminChallengeStore {
     return mojidasCollection(this.firestoreProvider(), 'adminLoginChallenges').doc(id);
   }
 
-  async create(email) {
+  async create(email, credentialVersion) {
     const id = crypto.randomBytes(32).toString('hex');
     const code = crypto.randomInt(1000000).toString().padStart(6, '0');
     const row = { email, hash: this.hash(id, code), expiresAt: this.now() + CODE_MS, attempts: 0 };
+    if (credentialVersion) row.credentialVersion = credentialVersion;
     if (this.persistent) await this.document(id).set(row);
     else {
       for (const [key, value] of this.memory) if (value.expiresAt <= this.now()) this.memory.delete(key);
@@ -48,7 +49,7 @@ class AdminChallengeStore {
         return null;
       }
       remove();
-      return { email: row.email };
+      return { email: row.email, ...(row.credentialVersion ? { credentialVersion: row.credentialVersion } : {}) };
     };
     if (!this.persistent) return check(this.memory.get(id), row => this.memory.set(id, row), () => this.memory.delete(id));
     const ref = this.document(id);
@@ -59,7 +60,7 @@ class AdminChallengeStore {
   }
 }
 
-function adminActivity(req, res, next) {
+async function adminActivity(req, res, next) {
   res.set('Cache-Control', 'no-store');
   const now = req.app.locals.adminAuthNow ? req.app.locals.adminAuthNow() : Date.now();
   const user = req.session.adminUser;
@@ -73,6 +74,20 @@ function adminActivity(req, res, next) {
       delete req.session.adminUser;
       req.session.adminError = '再度ログインしてください。';
     } else {
+      if (req.app.locals.adminCredentialStore) {
+        try {
+          if (!await req.app.locals.adminCredentialStore.isCurrent(user)) {
+            void auditAdminAuth(req, 'session_expired', 'credentials_changed');
+            delete req.session.adminUser;
+            delete req.session.adminPending;
+            req.session.adminError = 'パスワードが変更されました。再度ログインしてください。';
+            return next();
+          }
+        } catch (_) {
+          // 認証情報を確認できない場合は管理操作へ進めず、例外本文も返さない。
+          return res.status(503).type('text').send('管理者認証を確認できません。しばらく待ってからお試しください。');
+        }
+      }
       user.lastAccessAt = now;
       req.session.cookie.maxAge = IDLE_MS;
     }

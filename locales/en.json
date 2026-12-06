@@ -1,4 +1,23 @@
 {
+	"adminPassword": {
+		"cancel": "Return without changing the password",
+		"completed": "Your password has been changed and all administrator sessions have been invalidated. Sign in again using the new password and the email verification code.",
+		"confirmation": "Confirm new password",
+		"csrfError": "This form has expired. Please reopen it.",
+		"currentPassword": "Current password",
+		"description": "Confirm your current password to change it.",
+		"help": "Use 8–1024 characters and a password different from the current one.",
+		"login": "Go to sign in",
+		"newPassword": "New password",
+		"passwordError": "Check your current password and choose a different new password.",
+		"rateLimited": "Too many attempts. Please wait about 15 minutes.",
+		"saveError": "The change could not be confirmed. Check the new password on the sign-in page before trying again.",
+		"signOutNotice": "Changing your password invalidates all administrator sessions, including this one.",
+		"staleError": "The password was changed by another operation. Please sign in again.",
+		"submit": "Change password",
+		"title": "Change administrator password",
+		"validationError": "Enter a new password of 8–1024 characters that matches the confirmation."
+	},
 	"corporateBilling": {
 		"empty": "No invoices have been issued yet.",
 		"history": "Invoice history",

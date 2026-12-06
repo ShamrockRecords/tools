@@ -18,56 +18,31 @@ process.env.LINE_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
 process.env.LINE_KYODOSHI_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
 const app = require('../app');
 
-async function blockedRoutes() {
-  let sideEffects = 0, sessionReads = 0;
-  const logs = [];
-  app.locals.adminAuthAudit = new AdminAuthAudit({ log: row => logs.push(row) });
+async function restoredRoutes() {
+  let sideEffects = 0;
+  app.locals.adminAuthAudit = new AdminAuthAudit({ log() {} });
   app.locals.adminLoginMailer = { async send() { sideEffects++; } };
-  app.locals.adminChallengeStore = { async consume() { sideEffects++; }, async create() { sideEffects++; } };
-  app.locals.udtalkWordAccountClaimStore = { async sendRecovery() { sideEffects++; } };
-  const originalGet = session.MemoryStore.prototype.get;
-  session.MemoryStore.prototype.get = function(...args) { sessionReads++; return originalGet.apply(this, args); };
-  const signed = 'fixture-session.' + crypto.createHmac('sha256', adminSessionSecret(process.env.SESSION_SECRET))
-    .update('fixture-session').digest('base64').replace(/=+$/, '');
-  const validCookie = 'connect.sid=' + encodeURIComponent('s:' + signed);
   const server = await listen(app);
   try {
-    const paths = ['/admin', '/admin/', '/ADMIN/login', '/admin/login', '/admin/verify-code',
-      '/admin/cancel-code', '/admin/logout', '/admin/mojidas-mail', '/admin/mojidas-partners',
-      '/admin/udtalk-word-account-claims', '/admin/udtalk-word-account-claims/' + 'a'.repeat(64) + '/recovery-email',
-      '/youyaku', '/youyaku/data', '/line/debug', '/lineKyodoshi/debug'];
-    for (const path of paths) {
-      for (const method of ['GET', 'POST']) {
-        const result = await request(server, path, { method,
-          cookie: validCookie + '; sessionCookie=fixture-legacy-cookie',
-          body: { password: 'PRIVATE_PASSWORD', code: '123456', adminAccessTestEnabled: true },
-          headers: { 'X-Admin-Access-Test-Enabled': 'true' } });
-        assert.equal(result.status, 503, path);
-        assert(result.text.includes('管理者機能を一時停止'));
-        assert.equal(result.headers['cache-control'], 'no-store');
-        assert(result.headers['set-cookie'].some(value => value.startsWith('connect.sid=;')));
-        assert(result.headers['set-cookie'].some(value => value.startsWith('sessionCookie=;')));
-      }
+    const login = await request(server, '/admin');
+    assert.equal(login.status, 200);
+    assert(login.text.includes('管理ログイン'));
+    for (const path of ['/admin/password', '/admin/mojidas', '/admin/udtalk-word-account-claims']) {
+      assert.equal((await request(server, path)).status, 302, '管理機能にはログインが必要');
     }
-    assert.equal(sideEffects, 0, '認証・認証コード・復旧メール処理へ到達しない');
-    assert.equal(sessionReads, 0, 'DBセッション読込より先に拒否する');
-    assert.equal(logs.length, paths.length * 2);
-    assert(logs.every(row => row.event === 'access_suspended' && row.reason === 'emergency_shutdown'));
-    assert(!JSON.stringify(logs).includes('PRIVATE_PASSWORD'));
-    // 販売店・法人の入口は停止対象にしない。
-    for (const path of ['/partners', '/corporate']) {
-      assert.equal((await request(server, path)).status, 200, path);
+    assert.equal((await request(server, '/youyaku')).status, 302);
+    for (const path of ['/line/debug', '/lineKyodoshi/debug']) {
+      assert.equal((await request(server, path, { method: 'POST', body: {} })).status, 401);
     }
-    // 本番ではテスト用指定を有効にしても停止が維持される。
+    assert.equal(sideEffects, 0);
+    for (const path of ['/partners', '/corporate']) assert.equal((await request(server, path)).status, 200);
+    assert.equal((await request(server, '/udtalk/word-account-claim')).status, 503);
     process.env.NODE_ENV = 'production';
-    let next = false, status;
-    blockSuspendedAdminAccess({ app: { locals: { adminAccessTestEnabled: true } } },
-      { set() {}, clearCookie() {}, status(value) { status = value; return this; }, type() { return this; }, send() {} },
-      () => { next = true; });
-    assert.equal(status, 503); assert(!next);
+    let next = false;
+    blockSuspendedAdminAccess({ app: { locals: {} } }, {}, () => { next = true; });
+    assert(next, '本番でも通常ログインを復旧');
   } finally {
     process.env.NODE_ENV = 'test';
-    session.MemoryStore.prototype.get = originalGet;
     await new Promise(resolve => server.close(resolve));
   }
 }
@@ -135,7 +110,7 @@ async function cookieRevocation() {
 }
 
 (async () => {
-  await blockedRoutes();
+  await restoredRoutes();
   await cookieRevocation();
-  console.log('管理者緊急停止: 全経路の503、メール処理停止、旧ログイン・認証待ちCookieの失効、販売店・法人の維持、調査用記録の保持を確認');
+  console.log('管理者ログイン復旧: 通常の認証必須、旧ログイン・認証待ちCookieの失効維持、販売店・法人の維持、調査用記録の保持を確認');
 })().catch(error => { console.error(error); process.exitCode = 1; });

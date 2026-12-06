@@ -3,8 +3,8 @@ var https = require('https');
 const crypto = require('crypto');
 const {
   AdminAuthConfigurationError,
-  createAdminCredentialVerifier,
 } = require('../modules/auth/admin_credentials');
+const adminPasswordText = require('../locales/ja.json').adminPassword;
 const { createMemoryRateLimiter } = require('../modules/auth/memory_rate_limiter');
 const { auditAdminAuth, auditAttemptID, beginAdminAuthAttempt } = require('../modules/auth/admin_auth_audit');
 const mojidasAdminUserStore = require('../modules/auth/mojidas_admin_user_store');
@@ -24,7 +24,6 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_RECIPIENTS = 1500;
 const SENDGRID_BATCH_SIZE = 500;
 const MOJIDAS_USER_PAGE_SIZE = 20;
-let adminCredentialVerifier = null;
 const adminLoginRateLimit = createMemoryRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -72,6 +71,7 @@ async function createAdminSession(adminUser, req, res) {
   await regenerateSession(req);
   req.session.adminUser = {
     email: adminUser.email,
+    credentialVersion: adminUser.credentialVersion,
     signedInAt: new Date().toISOString(),
     secondFactorVerified: true,
     auditAttemptID: auditAttemptID(req),
@@ -81,13 +81,6 @@ async function createAdminSession(adminUser, req, res) {
   res.clearCookie(LEGACY_FIREBASE_COOKIE_NAME);
   // 認証コードの確認と、ログイン済みセッションの保存成功を区別する。
   await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
-}
-
-async function verifyAdminCredentials(email, password) {
-  if (!adminCredentialVerifier) {
-    adminCredentialVerifier = createAdminCredentialVerifier(process.env);
-  }
-  return adminCredentialVerifier(email, password);
 }
 
 async function ensureAdmin(req, res, next) {
@@ -134,8 +127,9 @@ function ensureAdminCSRFToken(req) {
 function hasValidAdminCSRFToken(req) {
   const expected = req.session.adminCSRFToken;
   const actual = typeof req.body.csrfToken === 'string' ? req.body.csrfToken : '';
-  if (!expected || expected.length !== actual.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(actual));
+  if (!expected) return false;
+  const left = Buffer.from(expected), right = Buffer.from(actual);
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
 }
 
 function normalizeAdminPage(value) {
@@ -252,6 +246,56 @@ router.get('/', async function (req, res, next) {
   } catch (error) {
     return next(error);
   }
+});
+
+function passwordPage(req, res, { error = null, completed = false, status = 200 } = {}) {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('Content-Security-Policy', "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+  return res.status(status).render('admin/password', {
+    text: adminPasswordText, error, completed, csrfToken: completed ? null : ensureAdminCSRFToken(req),
+  });
+}
+
+const passwordChangeLimit = createMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 10,
+  keyPrefix: 'server-admin-password-change', async onLimit(req, res) {
+    await auditAdminAuth(req, 'rate_limited', 'attempt_limit');
+    return passwordPage(req, res, { error: adminPasswordText.rateLimited, status: 429 });
+  },
+});
+
+router.get('/password', ensureAdmin, (req, res) => passwordPage(req, res));
+router.post('/password', ensureAdmin, passwordChangeLimit, async (req, res) => {
+  if (!hasValidAdminCSRFToken(req)) {
+    await auditAdminAuth(req, 'password_change_rejected', 'csrf_rejected');
+    return passwordPage(req, res, { error: adminPasswordText.csrfError, status: 403 });
+  }
+  const { currentPassword, newPassword, confirmation } = req.body;
+  if (typeof newPassword !== 'string' || newPassword.length < 8 || newPassword.length > 1024
+    || typeof currentPassword !== 'string' || currentPassword.length > 1024 || newPassword !== confirmation) {
+    await auditAdminAuth(req, 'password_change_rejected', 'invalid_password');
+    return passwordPage(req, res, { error: adminPasswordText.validationError, status: 400 });
+  }
+  auditAttemptID(req);
+  try {
+    await req.app.locals.adminCredentialStore.changePassword({ email: req.adminUser.email,
+      credentialVersion: req.adminUser.credentialVersion, currentPassword, newPassword });
+  } catch (error) {
+    const invalid = ['WRONG_ADMIN_PASSWORD', 'UNCHANGED_ADMIN_PASSWORD', 'INVALID_ADMIN_PASSWORD'].includes(error.code);
+    const stale = error.code === 'STALE_ADMIN_CREDENTIALS';
+    await auditAdminAuth(req, invalid || stale ? 'password_change_rejected' : 'password_change_failed',
+      stale ? 'credentials_changed' : invalid ? 'invalid_password' : 'internal_error');
+    return passwordPage(req, res, { status: stale ? 409 : invalid ? 400 : 503,
+      error: stale ? adminPasswordText.staleError : invalid ? adminPasswordText.passwordError : adminPasswordText.saveError });
+  }
+  await auditAdminAuth(req, 'password_changed');
+  // 保存済みの世代で全管理者セッションと認証待ちを無効化する。破棄失敗時も復活しない。
+  delete req.session.adminUser;
+  delete req.session.adminPending;
+  try { await destroySession(req); } catch (_) { await auditAdminAuth(req, 'logout_failed', 'session_error'); }
+  res.clearCookie('connect.sid', { path: '/' });
+  res.clearCookie(LEGACY_FIREBASE_COOKIE_NAME, { path: '/' });
+  return passwordPage(req, res, { completed: true });
 });
 
 // Mojidas関連機能の入口。表示だけでは各機能の取得・更新処理を呼ばない。
@@ -551,7 +595,7 @@ router.post('/login', beginAdminAuthAttempt, adminLoginRateLimit, async function
   }
 
   try {
-    const adminUser = await verifyAdminCredentials(email, password);
+    const adminUser = await req.app.locals.adminCredentialStore.verify(email, password);
     if (!adminUser) {
       await auditAdminAuth(req, 'password_rejected', 'invalid_credentials');
       req.session.adminError = 'メールアドレスまたはパスワードが正しくありません。';
@@ -563,7 +607,7 @@ router.post('/login', beginAdminAuthAttempt, adminLoginRateLimit, async function
     await regenerateSession(req);
     res.clearCookie(LEGACY_FIREBASE_COOKIE_NAME);
     const store = req.app.locals.adminChallengeStore;
-    const challenge = await store.create(adminUser.email);
+    const challenge = await store.create(adminUser.email, adminUser.credentialVersion);
     try {
       const mailer = req.app.locals.adminLoginMailer || new SendGridMailer();
       await mailer.send({ to: adminUser.email, subject: '管理ログインの認証コード',
@@ -606,6 +650,12 @@ router.post('/verify-code', adminLoginRateLimit, async function (req, res) {
       return res.redirect('/admin');
     }
     await auditAdminAuth(req, 'code_verified');
+    if (!await req.app.locals.adminCredentialStore.isCurrent(user)) {
+      delete req.session.adminPending;
+      req.session.adminError = 'パスワードが変更されました。もう一度ログインしてください。';
+      await auditAdminAuth(req, 'login_failed', 'credentials_changed');
+      return res.redirect('/admin');
+    }
     await createAdminSession(user, req, res);
     await auditAdminAuth(req, 'login_succeeded');
     return res.redirect('/admin');

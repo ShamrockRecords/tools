@@ -82,7 +82,10 @@ app.locals.adminAuthAudit = new (require('./modules/auth/admin_auth_audit').Admi
 // 対象IPの管理・法人画面への探索も記録する。Mojidas routerとの二重記録はしない。
 app.use(require('./modules/auth/mojidas_security_policy').mojidasSecurityPolicy.observe);
 
-// 認証・セッション読込・メール送信より先に、すべての管理者機能を停止する。
+app.locals.adminCredentialStore = new (require('./modules/auth/admin_credential_store').AdminCredentialStore)({
+  persistent: process.env.NODE_ENV !== 'test' && firebaseAdmin.apps.length > 0,
+});
+// 緊急停止用の入口。通常ログイン復旧後も旧Cookieの署名世代は戻さない。
 app.use(['/admin', '/youyaku', '/line/debug', '/lineKyodoshi/debug'],
   require('./modules/auth/admin_access_control').blockSuspendedAdminAccess);
 

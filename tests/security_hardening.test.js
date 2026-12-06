@@ -15,8 +15,6 @@ process.env.LINE_KYODOSHI_CHANNEL_SECRET = 'fixture-kyodoshi-secret';
 process.env.LINE_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
 process.env.LINE_KYODOSHI_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
 const app = require('../app');
-// 緊急停止は別テストで検証し、ここでは従来の認証・権限制御を検証する。
-app.locals.adminAccessTestEnabled = true;
 
 function request(server, path, { method = 'GET', body, cookie, headers = {}, raw } = {}) {
   return new Promise((resolve, reject) => {
