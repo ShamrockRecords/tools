@@ -86,6 +86,9 @@ app.use(require('./modules/auth/mojidas_security_policy').mojidasSecurityPolicy.
 app.use(['/admin', '/youyaku', '/line/debug', '/lineKyodoshi/debug'],
   require('./modules/auth/admin_access_control').blockSuspendedAdminAccess);
 
+// 公開申請も入力解析・画像受付・DB読込・通知メール送信より先に停止する。
+app.use('/udtalk/word-account-claim', require('./modules/udtalk/claim_access_control').blockSuspendedClaims);
+
 // Mojidas用ホストのトップだけ公式サイトへ案内する。APIやtools側のトップは維持する。
 app.get('/', function (req, res, next) {
   const host = String(req.get('host') || '').toLowerCase();

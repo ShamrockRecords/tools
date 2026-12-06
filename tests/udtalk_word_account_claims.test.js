@@ -114,6 +114,7 @@ async function main() {
   const app = require('../app');
   // 緊急停止は別テストで検証し、ここでは従来の認証・権限制御を検証する。
   app.locals.adminAccessTestEnabled = true;
+  app.locals.udtalkClaimAccessTestEnabled = true;
   let loginCode;
   app.locals.adminLoginMailer = { async send(message) { loginCode = message.text.match(/\d{6}/)[0]; } };
   const httpFixture = createFixture();

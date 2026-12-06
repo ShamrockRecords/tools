@@ -54,8 +54,8 @@ async function blockedRoutes() {
     assert.equal(logs.length, paths.length * 2);
     assert(logs.every(row => row.event === 'access_suspended' && row.reason === 'emergency_shutdown'));
     assert(!JSON.stringify(logs).includes('PRIVATE_PASSWORD'));
-    // 管理者以外の公開ページは停止対象にしない。
-    for (const path of ['/udtalk/word-account-claim', '/partners', '/corporate']) {
+    // 販売店・法人の入口は停止対象にしない。
+    for (const path of ['/partners', '/corporate']) {
       assert.equal((await request(server, path)).status, 200, path);
     }
     // 本番ではテスト用指定を有効にしても停止が維持される。
