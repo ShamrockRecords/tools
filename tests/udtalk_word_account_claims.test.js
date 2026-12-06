@@ -112,7 +112,10 @@ async function main() {
   process.env.ADMIN_EMAIL = 'admin@example.com';
   process.env.ADMIN_PASSWORD_HASH = require('../modules/auth/admin_credentials').createAdminPasswordHash('fixture-password-1234');
   const app = require('../app');
-  app.locals.udtalkClaimAccessTestEnabled = true;
+  let claimCode;
+  app.locals.udtalkClaimEmailVerification = new (require('../modules/udtalk/claim_email_verification').ClaimEmailVerification)({
+    mailer: { async send(message) { claimCode = message.text.match(/\b\d{6}\b/)[0]; } },
+  });
   let loginCode;
   app.locals.adminLoginMailer = { async send(message) { loginCode = message.text.match(/\d{6}/)[0]; } };
   const httpFixture = createFixture();
@@ -122,10 +125,19 @@ async function main() {
     assert.equal((await request(server, ADMIN)).status, 302);
     assert.equal((await request(server, `${ADMIN}/${id()}/screenshot`)).status, 302);
     assert.equal((await request(server, `${FORM}/complete`)).status, 302);
-    const form = await request(server, FORM);
+    const emailPage = await request(server, FORM);
+    const emailCSRF = emailPage.text.match(/name="emailCSRF" value="([^"]+)"/)[1];
+    const emailPost = (step, fields) => request(server, `${FORM}/email/${step}`, {
+      method: 'POST', cookie: emailPage.cookie, headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      data: Buffer.from(new URLSearchParams({ emailCSRF, ...fields }).toString()),
+    });
+    assert.equal((await emailPost('request', { email: validClaim.email })).status, 303);
+    assert.equal((await emailPost('verify', { code: claimCode })).status, 303);
+    const form = await request(server, FORM, { cookie: emailPage.cookie });
+    form.cookie = form.cookie || emailPage.cookie;
     assert.equal(form.status, 200);
     assert(form.text.includes('<h1>単語登録アカウント所持申請</h1>'));
-    assert.equal((form.text.match(/ required>/g) || []).length, 10);
+    assert.equal((form.text.match(/ required>/g) || []).length, 8);
     assert.equal((await request(server, `${FORM}?lang=en`)).status, 200);
     const body = formFields(form);
     const send = (payload, file, cookie = form.cookie, extra = false) => request(server, FORM, { ...multipart(payload, file, extra), cookie });
@@ -153,6 +165,7 @@ async function main() {
     assert(complete.text.includes('申請を受け付けました'));
     assert(complete.text.includes(body.formToken));
     assert(complete.text.includes('2〜3日'));
+    assert.equal((await send(body, screenshot)).status, 409);
     assert.equal((await send(body, screenshot)).status, 409);
     const limited = await send(body, screenshot);
     assert.equal(limited.status, 429);

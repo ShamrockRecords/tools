@@ -24,7 +24,7 @@ function createUdtalkRouter({ admin = false, store = defaultStore, rateLimitMax 
     if (admin && req.session.adminUser?.secondFactorVerified !== true) return res.redirect('/admin');
     return next();
   });
-  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
+  const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   const t = req => key => req.__(`udtalk.claim.${key}`);
   const currentStore = req => req.app.locals.udtalkWordAccountClaimStore || store;
 
@@ -74,17 +74,68 @@ function createUdtalkRouter({ admin = false, store = defaultStore, rateLimitMax 
       return res.type(screenshot.contentType).send(screenshot.buffer);
     }));
   } else {
+    const verification = req => req.app.locals.udtalkClaimEmailVerification;
+    function validEmailCSRF(req) {
+      const expected = req.session.udtalkClaimEmailCSRF;
+      const actual = req.body?.emailCSRF;
+      if (typeof expected !== 'string' || typeof actual !== 'string') return false;
+      const left = Buffer.from(expected), right = Buffer.from(actual);
+      return left.length === right.length && crypto.timingSafeEqual(left, right);
+    }
+    router.use(wrap(async (req, res, next) => {
+      if (!req.session.udtalkClaimEmailBinding) req.session.udtalkClaimEmailBinding = crypto.randomBytes(32).toString('hex');
+      if (!req.session.udtalkClaimEmailCSRF) req.session.udtalkClaimEmailCSRF = crypto.randomBytes(32).toString('hex');
+      req.claimEmailState = await verification(req).read(req.session.udtalkClaimEmailBinding);
+      next();
+    }));
+    function renderEmail(req, res, { status = 200, error = '' } = {}) {
+      return res.status(status).render('udtalk/claim-email', {
+        t: t(req), language: req.getLocale(), formPath: FORM_PATH, error,
+        emailCSRF: req.session.udtalkClaimEmailCSRF,
+        pending: req.claimEmailState?.status === 'pending' ? req.claimEmailState : null,
+      });
+    }
     function formSignature(req, id) {
       if (!req.session.udtalkClaimSecret) req.session.udtalkClaimSecret = crypto.randomBytes(32).toString('hex');
       return crypto.createHmac('sha256', req.session.udtalkClaimSecret).update(id).digest('hex');
     }
-    function renderForm(req, res, { status = 200, error = '', values = {}, requestID = crypto.randomUUID() } = {}) {
+    function renderForm(req, res, { status = 200, error = '', values = {} } = {}) {
+      if (req.claimEmailState?.status !== 'verified') return renderEmail(req, res, { status, error });
+      const { requestID, email } = req.claimEmailState;
       return res.status(status).render('udtalk/word-account-claim', {
-        t: t(req), language: req.getLocale(), formPath: FORM_PATH, values, error,
+        t: t(req), language: req.getLocale(), formPath: FORM_PATH, values, error, verifiedEmail: email,
+        emailCSRF: req.session.udtalkClaimEmailCSRF,
         requestID, formToken: formSignature(req, requestID), receipt: null,
       });
     }
     router.get('/', (req, res) => renderForm(req, res));
+    router.post('/email/request', wrap(async (req, res) => {
+      if (!validEmailCSRF(req)) throw new ClaimError('formExpired', 403);
+      try {
+        await verification(req).request({ binding: req.session.udtalkClaimEmailBinding,
+          email: req.body.email, ip: req.ip, language: req.getLocale() });
+        delete req.session.udtalkClaimReceipt;
+        return res.redirect(303, FORM_PATH + languageQuery(req));
+      } catch (error) {
+        req.claimEmailState = await verification(req).read(req.session.udtalkClaimEmailBinding);
+        return renderEmail(req, res, { status: error instanceof ClaimError ? error.status : 503,
+          error: t(req)(`errors.${error instanceof ClaimError ? error.key : 'verificationUnavailable'}`) });
+      }
+    }));
+    router.post('/email/verify', wrap(async (req, res) => {
+      if (!validEmailCSRF(req)) throw new ClaimError('formExpired', 403);
+      if (req.claimEmailState?.status === 'verified') return res.redirect(303, FORM_PATH + languageQuery(req));
+      const verified = await verification(req).verify(req.session.udtalkClaimEmailBinding, req.body.code);
+      req.claimEmailState = await verification(req).read(req.session.udtalkClaimEmailBinding);
+      if (!verified) return renderEmail(req, res, { status: 400, error: t(req)('errors.verificationCode') });
+      return res.redirect(303, FORM_PATH + languageQuery(req));
+    }));
+    router.post('/email/cancel', wrap(async (req, res) => {
+      if (!validEmailCSRF(req)) throw new ClaimError('formExpired', 403);
+      await verification(req).cancel(req.session.udtalkClaimEmailBinding);
+      delete req.session.udtalkClaimReceipt;
+      return res.redirect(303, FORM_PATH + languageQuery(req));
+    }));
     router.get('/complete', (req, res) => {
       if (!req.session.udtalkClaimReceipt) return res.redirect(FORM_PATH);
       return res.render('udtalk/word-account-claim', {
@@ -101,7 +152,11 @@ function createUdtalkRouter({ admin = false, store = defaultStore, rateLimitMax 
       storage: multer.memoryStorage(),
       limits: { fileSize: MAX_IMAGE_BYTES, files: 1, fields: 11, parts: 13, fieldSize: 2048, fieldNameSize: 100 },
     }).single('screenshot');
-    router.post('/', limited, (req, res, next) => {
+    router.post('/', (req, res, next) => {
+      // 添付画像を解析・保存するより先に、サーバー保存済みのメール確認を検査する。
+      if (req.claimEmailState?.status !== 'verified') return renderEmail(req, res, { status: 403, error: t(req)('errors.emailRequired') });
+      next();
+    }, limited, (req, res, next) => {
       if (!req.is('multipart/form-data')) return renderForm(req, res, { status: 400, error: t(req)('errors.upload') });
       return upload(req, res, error => {
         if (error && !(error instanceof multer.MulterError)) {
@@ -113,12 +168,15 @@ function createUdtalkRouter({ admin = false, store = defaultStore, rateLimitMax 
       const { requestID, formToken } = req.body;
       if (typeof requestID !== 'string' || !/^[a-f0-9-]{36}$/.test(requestID)
           || typeof formToken !== 'string' || !/^[a-f0-9]{64}$/.test(formToken)
-          || !req.session.udtalkClaimSecret
+          || requestID !== req.claimEmailState.requestID || !req.session.udtalkClaimSecret
           || !crypto.timingSafeEqual(Buffer.from(formToken), Buffer.from(formSignature(req, requestID)))) {
         return renderForm(req, res, { status: 403, error: t(req)('errors.formExpired'), values: req.body });
       }
       try {
-        const id = await currentStore(req).submit(formToken, req.body, req.file);
+        if (req.body.email !== req.claimEmailState.email) throw new ClaimError('emailRequired', 403);
+        if (req.body.emailConfirmation !== req.claimEmailState.email) throw new ClaimError('emailMismatch');
+        const proof = await verification(req).authorize(req.session.udtalkClaimEmailBinding, requestID, formToken);
+        const id = await currentStore(req).submit(formToken, req.body, req.file, proof);
         req.session.udtalkClaimReceipt = id;
         await new Promise((resolve, reject) => req.session.save(error => error ? reject(error) : resolve()));
         return res.redirect(303, `${FORM_PATH}/complete${req.getLocale() === 'en' ? '?lang=en' : ''}`);

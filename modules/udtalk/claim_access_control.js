@@ -3,8 +3,8 @@ const messages = {
   en: require('../../locales/en.json').udtalk.claim.suspended,
 };
 
-// 不審な大量申請への対応。再開には明示的なコード変更とデプロイが必要。
-const CLAIM_SUBMISSIONS_SUSPENDED = true;
+// メール確認を必須にして受付を再開。未確認の送信はルーターで拒否する。
+const CLAIM_SUBMISSIONS_SUSPENDED = false;
 
 function blockSuspendedClaims(req, res, next) {
   // 従来の申請機能を検証するテストだけで使用し、本番では無視する。

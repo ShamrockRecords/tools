@@ -121,7 +121,7 @@ async function main() {
     for (const secret of ['old-fixture-password', 'new-fixture-password', 'last-fixture-password', 'wrong-fixture-password', 'PRIVATE_SESSION_ERROR', 'scrypt$']) assert(!serialized.includes(secret));
     assert.equal((await request(server, '/partners')).status, 200);
     assert.equal((await request(server, '/corporate')).status, 200);
-    assert.equal((await request(server, '/udtalk/word-account-claim')).status, 503, '公開申請の停止は別管理');
+    assert.equal((await request(server, '/udtalk/word-account-claim')).status, 200, '公開申請はメール確認から開始');
     console.log('管理者パスワードHTTP: 通常ログイン、2段階認証、CSRF、変更・キャンセル・失敗、全管理者セッション/認証待ち失効、再ログイン、レート制限、秘密値非保存を確認');
   } finally {
     session.MemoryStore.prototype.set = originalSet;

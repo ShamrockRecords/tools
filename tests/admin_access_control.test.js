@@ -36,7 +36,7 @@ async function restoredRoutes() {
     }
     assert.equal(sideEffects, 0);
     for (const path of ['/partners', '/corporate']) assert.equal((await request(server, path)).status, 200);
-    assert.equal((await request(server, '/udtalk/word-account-claim')).status, 503);
+    assert.equal((await request(server, '/udtalk/word-account-claim')).status, 200);
     process.env.NODE_ENV = 'production';
     let next = false;
     blockSuspendedAdminAccess({ app: { locals: {} } }, {}, () => { next = true; });

@@ -33,7 +33,7 @@
         <div class="error-message" role="alert" tabindex="-1" id="server-error"><strong><%= error %></strong><p><%= t('reselect') %></p></div>
       <% } %>
       <form class="panel" id="claim-form" action="<%= formPath %><%= language === 'en' ? '?lang=en' : '' %>" method="post" enctype="multipart/form-data"
-        data-email-mismatch="<%= t('errors.emailMismatch') %>" data-image-size="<%= t('errors.imageSize') %>" data-submitting="<%= t('submitting') %>">
+        data-image-size="<%= t('errors.imageSize') %>" data-submitting="<%= t('submitting') %>">
         <input type="hidden" name="requestID" value="<%= requestID %>">
         <input type="hidden" name="formToken" value="<%= formToken %>">
         <section class="form-section" aria-labelledby="account-heading">
@@ -78,12 +78,11 @@
         <section class="form-section" aria-labelledby="email-heading">
           <h2 id="email-heading"><span class="step">03</span><%= t('emailSection') %></h2>
           <div class="field">
-            <label for="email"><%= t('email') %> <span class="required"><%= t('required') %></span></label>
-            <input id="email" name="email" type="email" value="<%= value('email') %>" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" required>
-          </div>
-          <div class="field">
-            <label for="email-confirmation"><%= t('emailConfirmation') %> <span class="required"><%= t('required') %></span></label>
-            <input id="email-confirmation" name="emailConfirmation" type="email" value="<%= value('emailConfirmation') %>" maxlength="254" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+            <p><%= t('verification.verified') %></p>
+            <p class="verified-email"><strong><%= verifiedEmail %></strong></p>
+            <input type="hidden" name="email" value="<%= verifiedEmail %>">
+            <input type="hidden" name="emailConfirmation" value="<%= verifiedEmail %>">
+            <p class="hint"><%= t('verification.formHelp') %></p>
           </div>
         </section>
         <div class="form-footer">
@@ -91,6 +90,10 @@
           <button type="submit" id="submit-button"><%= t('submit') %></button>
           <p class="hint" role="status" id="submit-status"></p>
         </div>
+      </form>
+      <form class="verification-restart" action="<%= formPath %>/email/cancel<%= language === 'en' ? '?lang=en' : '' %>" method="post">
+        <input type="hidden" name="emailCSRF" value="<%= emailCSRF %>">
+        <button type="submit"><%= t('verification.changeEmail') %></button>
       </form>
     <% } %>
     <footer class="page-footer">UDトーク</footer>

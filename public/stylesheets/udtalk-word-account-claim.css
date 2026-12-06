@@ -111,3 +111,7 @@ td:first-child { min-width: 180px; }
 }
 .recovery-mail-status { display: block; white-space: normal; max-width: 280px; }
 .recovery-mail-status:empty { display: none; }
+.email-verification { max-width: 640px; }
+.verified-email { overflow-wrap: anywhere; }
+.verification-restart { margin-top: 24px; }
+.verification-restart button { background: transparent; color: #194e80; border: 1px solid #194e80; padding: 10px 16px; cursor: pointer; border-radius: 6px; font: inherit; }

@@ -85,11 +85,15 @@ app.use(require('./modules/auth/mojidas_security_policy').mojidasSecurityPolicy.
 app.locals.adminCredentialStore = new (require('./modules/auth/admin_credential_store').AdminCredentialStore)({
   persistent: process.env.NODE_ENV !== 'test' && firebaseAdmin.apps.length > 0,
 });
+app.locals.udtalkClaimEmailVerification = new (require('./modules/udtalk/claim_email_verification').ClaimEmailVerification)({
+  // 本番で永続ストアが利用できない場合は受付を止め、プロセス内制限へ降格しない。
+  persistent: process.env.NODE_ENV !== 'test',
+});
 // 緊急停止用の入口。通常ログイン復旧後も旧Cookieの署名世代は戻さない。
 app.use(['/admin', '/youyaku', '/line/debug', '/lineKyodoshi/debug'],
   require('./modules/auth/admin_access_control').blockSuspendedAdminAccess);
 
-// 公開申請も入力解析・画像受付・DB読込・通知メール送信より先に停止する。
+// 公開申請の緊急停止用入口。通常時はルーターでメール確認を必須にする。
 app.use('/udtalk/word-account-claim', require('./modules/udtalk/claim_access_control').blockSuspendedClaims);
 
 // Mojidas用ホストのトップだけ公式サイトへ案内する。APIやtools側のトップは維持する。

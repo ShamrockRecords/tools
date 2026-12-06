@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="<%= language %>">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title><%= t('verification.title') %> | UDトーク</title>
+  <link rel="stylesheet" href="/stylesheets/udtalk-word-account-claim.css">
+</head>
+<body>
+  <main class="claim-container email-verification">
+    <header class="page-heading">
+      <p class="brand">UDトーク <span><%= t('support') %></span></p>
+      <h1><%= t('title') %></h1>
+      <p class="lead"><%= t('description') %></p>
+      <p class="lead eligibility-notice"><%= t('eligibilityNotice') %></p>
+      <p class="lead eligibility-notice"><%= t('verification.description') %></p>
+    </header>
+    <% if (error) { %><div class="error-message" role="alert"><%= error %></div><% } %>
+    <% const suffix = language === 'en' ? '?lang=en' : ''; %>
+    <% if (pending) { %>
+      <section class="panel">
+        <h2><%= t('verification.codeTitle') %></h2>
+        <p><%= t('verification.sentTo') %> <strong class="verified-email"><%= pending.email %></strong></p>
+        <p><%= t('verification.codeHelp') %></p>
+        <form action="<%= formPath %>/email/verify<%= suffix %>" method="post">
+          <input type="hidden" name="emailCSRF" value="<%= emailCSRF %>">
+          <div class="field">
+            <label for="email-code"><%= t('verification.code') %></label>
+            <input id="email-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          </div>
+          <div class="form-footer"><button type="submit"><%= t('verification.verify') %></button></div>
+        </form>
+        <form class="verification-restart" action="<%= formPath %>/email/cancel<%= suffix %>" method="post">
+          <input type="hidden" name="emailCSRF" value="<%= emailCSRF %>">
+          <button type="submit"><%= t('verification.restart') %></button>
+        </form>
+      </section>
+    <% } else { %>
+      <form class="panel" action="<%= formPath %>/email/request<%= suffix %>" method="post">
+        <input type="hidden" name="emailCSRF" value="<%= emailCSRF %>">
+        <div class="field">
+          <label for="verification-email"><%= t('email') %></label>
+          <input id="verification-email" name="email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" required>
+          <p class="hint"><%= t('verification.emailHelp') %></p>
+        </div>
+        <div class="form-footer"><button type="submit"><%= t('verification.send') %></button></div>
+      </form>
+    <% } %>
+    <footer class="page-footer">UDトーク</footer>
+  </main>
+</body>
+</html>

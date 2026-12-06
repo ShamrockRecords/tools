@@ -75,9 +75,12 @@ class WordAccountClaimStore {
     return udtalkCollection(this.firestoreProvider(), 'wordAccountClaims');
   }
 
-  async submit(id, body, file) {
+  async submit(id, body, file, verification) {
     if (!ID_PATTERN.test(id)) throw new ClaimError('formExpired', 403);
     const claim = normalizeClaim(body);
+    if (verification && (verification.email !== claim.email || !Number.isFinite(verification.verifiedAt))) {
+      throw new ClaimError('emailRequired', 403);
+    }
     const screenshot = validateScreenshot(file);
     const fingerprint = crypto.createHash('sha256').update(JSON.stringify(claim)).update(screenshot.buffer).digest('hex');
     const ref = this.collection().doc(id);
@@ -119,6 +122,7 @@ class WordAccountClaimStore {
         ...claim,
         fingerprint,
         createdAt: this.now(),
+        ...(verification ? { emailVerifiedAt: new Date(verification.verifiedAt) } : {}),
         receiptEmail: { status: 'pending' },
         adminNotificationEmail: { status: 'pending' },
         screenshot: { path, bucket: bucket.name, contentType: screenshot.contentType, size: screenshot.size },
