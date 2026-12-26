@@ -102,6 +102,7 @@
 	},
 	"lineManual": {
 		"clarify": "お使いの端末（iPhone・Android・Mac・Windows）と、知りたい操作や画面の項目名を教えてください。",
+		"reset": "会話の履歴をリセットしました。",
 		"unavailable": "現在マニュアルを検索できません。時間をおいてもう一度お試しください。"
 	},
 	"mojidasIntroDescription": "動画・音声ファイルの文字起こしから、認識結果の編集、字幕ファイルの書き出しまで。Mac・Windows対応の音声認識アプリ「Mojidas」もご利用ください。",

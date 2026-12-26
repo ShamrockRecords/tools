@@ -20,16 +20,39 @@ function languageOf(text) {
   return 'en';
 }
 
-function question(text) {
+// 端末名を取り除いたあとの短い返答と、対象を明示しない聞き返しを区別する。
+const deviceAnswer = /^(?:版)?(?:を使っています|の場合[はも]?|なら|では|だと|は|も|whatabout|howabout|on|iuse|呢|에서는|에서|입니다|은|는|요)?(?:どう)?(?:ですか?)?$/;
+const repeatQuestion = /^(?:それは?|どこ(?:ですか)?|どうやって|もう一度|続き|(?:もう少し)?詳しく(?:教えて)?(?:ください)?|more|tellmemore|how|where|再说一次|再說一次|详细一点|詳細一點|자세히|다시)$/;
+const continuation = /^(?:それ|その|そこ|これ|この|では|じゃあ|what about|how about|and |那|그럼|그러면)|も含|も一緒|も必要|もでき|[はも][?？]?$|\b(?:also|too|instead|it|that)\b|呢|也可以|一起|도요|는요|은요/i;
+
+function question(text, previous) {
   const clean = text.normalize('NFKC').trim();
-  const language = languageOf(clean);
-  const os = Object.keys(systems).filter(name => systems[name].test(clean));
+  let language = languageOf(clean);
+  let os = Object.keys(systems).filter(name => systems[name].test(clean));
   const mobile = os.some(s => ['iOS', 'Android'].includes(s)) || /スマホ|スマートフォン|モバイル版|アプリ版|手机|手機|스마트폰|\bmobile\b/i.test(clean);
   const pc = os.some(s => ['Mac', 'Windows'].includes(s)) || /\bpc\b|パソコン|电脑|電腦|데스크톱|\bdesktop\b/i.test(clean);
-  const editions = mobile === pc ? ['app', 'pc'] : [mobile ? 'app' : 'pc'];
+  let editions = mobile === pc ? ['app', 'pc'] : [mobile ? 'app' : 'pc'];
   const query = clean.replace(/ud\s*(?:トーク|talk)|\bpc\b|パソコン|スマホ|スマートフォン|モバイル版|アプリ版|手机|手機|电脑|電腦|스마트폰|데스크톱|\b(?:desktop|mobile)\b/gi, ' ');
-  const watch = /watch|ウォッチ|手表|手錶|워치/i.test(clean);
-  return { language, os, editions, watch, query: os.reduce((q, name) => q.replace(systems[name], ' '), query) };
+  const subject = os.reduce((q, name) => q.replace(systems[name], ' '), query);
+  let watch = /watch|ウォッチ|手表|手錶|워치/i.test(clean);
+  let resume = false;
+  let followUp = false;
+  if (previous) {
+    const short = normalize(subject);
+    const deviceOnly = (mobile || pc) && deviceAnswer.test(short);
+    // OS名だけの回答や「CSV?」などは直前の案内言語を維持する。
+    if (deviceOnly || /^(?:csv|html|zip|pdf|amivoice|qr|[0-9]+)$/i.test(short)) {
+      language = previous.language;
+    }
+    if (!mobile && !pc) {
+      os = previous.os;
+      editions = previous.editions;
+    }
+    resume = deviceOnly || repeatQuestion.test(short);
+    followUp = resume || continuation.test(clean);
+    if (followUp && !mobile && !pc) watch = previous.watch;
+  }
+  return { language, os, editions, watch, query: subject, resume, followUp };
 }
 
 const stop = new Set(('する した たい でき できます できる れる です ます ください どう すれ いい ほしい 知り 教え について やり方 方法 とき 場合 使い方 どこ あります ' +
@@ -56,6 +79,11 @@ function keywords({ query, language }) {
   return [...words].filter(Boolean);
 }
 
+function eligible(topic, context) {
+  return topic.body.trim() &&
+    (!context.os.length || !Object.hasOwn(systems, topic.tag) || context.os.includes(topic.tag));
+}
+
 function rankTopics(topics, context) {
   const terms = keywords(context);
   if (!terms.length) return [];
@@ -64,8 +92,7 @@ function rankTopics(topics, context) {
   const seenPages = new Set();
   for (const topic of topics) {
     const { title, page, body, tag, path } = topic;
-    if (!body.trim()) continue;
-    if (context.os.length && Object.hasOwn(systems, tag) && !context.os.includes(tag)) continue;
+    if (!eligible(topic, context)) continue;
     const file = path.split('#')[0];
     const first = path.includes('#') && !seenPages.has(file);
     if (first) seenPages.add(file);
@@ -114,4 +141,31 @@ function rankTopics(topics, context) {
   return matches.sort((a, b) => b.score - a.score);
 }
 
-module.exports = { question, rankTopics };
+// 過去の回答を根拠にせず、毎回指定言語の現行の索引から取り直す。
+function conversationTopics(rows, context, history) {
+  if (!context.followUp) return rankTopics(rows, context);
+  const last = history.at(-1);
+  const original = history.findLast(turn => !turn.resume);
+  let query = context.resume && original ? question(original.question).query : context.query;
+  // 追加質問で使われる表現を、マニュアルの項目名にも合わせる。
+  query = query.replace(/翻译/g, '译文').replace(/翻譯/g, '譯文')
+    .replace(/(도요|는요|은요)[?？]?$/, '').replace(/\btranslations\b/gi, 'translation');
+  const ranked = rankTopics(rows, { ...context, query });
+  const references = last.references.filter(ref => ref.edition === rows[0]?.edition);
+  if (!references.length) return ranked;
+
+  // 端末だけが変わった場合も同じ章を探す。旧端末の項目は候補から外す。
+  const files = new Set(references.map(ref => ref.path.split('#')[0]));
+  for (const row of ranked) {
+    if (files.has(row.path.split('#')[0])) row.score += 16;
+  }
+  ranked.sort((a, b) => b.score - a.score);
+  if (!context.resume || last.os.join() !== context.os.join()) return ranked;
+
+  const cited = row => references.some(ref =>
+    ref.path === row.path && ref.tag === row.tag && ref.title === row.title);
+  const pinned = rows.filter(row => eligible(row, context) && cited(row));
+  return [...pinned, ...ranked.filter(row => !cited(row))];
+}
+
+module.exports = { question, rankTopics, conversationTopics };

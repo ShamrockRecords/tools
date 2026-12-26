@@ -1,6 +1,7 @@
 {
 	"lineManual": {
 		"clarify": "사용 중인 기기(iPhone, Android, Mac, Windows)와 궁금한 조작 방법이나 화면의 항목 이름을 알려 주세요.",
+		"reset": "대화 기록을 초기화했습니다.",
 		"unavailable": "지금은 사용 설명서를 검색할 수 없습니다. 잠시 후 다시 시도해 주세요."
 	}
 }

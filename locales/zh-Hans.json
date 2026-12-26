@@ -1,6 +1,7 @@
 {
 	"lineManual": {
 		"clarify": "请告诉我您使用的设备（iPhone、Android、Mac 或 Windows）和想了解的操作或界面选项。",
+		"reset": "已清除本次对话的历史记录。",
 		"unavailable": "目前无法搜索操作指南。请稍后再试。"
 	}
 }

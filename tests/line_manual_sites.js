@@ -5,7 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createIndexStore } = require('../modules/line/manual_index');
-const { makeReplyContent } = require('../modules/line/manual_reply');
+const { createConversationHandler } = require('../modules/line/conversation');
+const { prepareReply, makeReplyContent } = require('../modules/line/manual_reply');
 
 const [app, pc] = process.argv.slice(2);
 assert.ok(app && pc, 'node tests/line_manual_sites.js <アプリ版のhtml> <PC版のweb>');
@@ -64,8 +65,34 @@ async function check() {
     const reply = await makeReplyContent(prompt, { load, env: {} });
     assert.ok(reply.endsWith(expected), prompt + ' → ' + reply.slice(-120));
   }
+  // 同じ質問者がOSや機能名を省いても、各言語の現行の見出しへ案内できることを確認する。
+  const conversations = [
+    ['ja', 'Androidで会話ログを共有したい', '翻訳も含めたいです'],
+    ['en', 'How can I share a conversation log on Android?', 'Can I include translations too?'],
+    ['zh-Hans', '如何在安卓上分享对话记录？', '翻译也可以一起吗？'],
+    ['zh-Hant', '如何在 Android 上分享對話記錄？', '翻譯也可以一起嗎？'],
+    ['ko', 'Android에서 대화 기록을 공유하려면?', '번역도요?'],
+  ];
+  for (const [lang, first, follow] of conversations) {
+    const handle = createConversationHandler({
+      reply: (text, { history }) => prepareReply(text, { history, load, env: {} }),
+    });
+    const ask = async text => {
+      let answer;
+      await handle({ source: { type: 'user', userId: 'fixture' }, message: { text } }, value => { answer = value; });
+      return answer;
+    };
+    const base = '/udtalk-app/' + (lang === 'ja' ? 'logs.html?lang=ja' : lang + '/logs.html');
+    assert.ok((await ask(first)).endsWith(base + '#formats-android'), first);
+    assert.ok((await ask(follow)).endsWith(base + '#formats-translation'), follow);
+    if (lang === 'ja') {
+      assert.ok((await ask('iPhoneでは？')).endsWith(base + '#formats-ios'));
+      assert.ok((await ask('録音するには？')).includes('/recording.html?lang=ja#'));
+      assert.ok((await ask('Windowsで音声認識を始めるには？')).endsWith('/udtalk-pc/speech/index.html?lang=ja#start'));
+    }
+  }
   const unrelated = await makeReplyContent('今日の天気はどうですか', { load, env: {} });
   assert.match(unrelated, /知りたい操作/);
-  console.log(pages.size + 'ページ、' + count + '項目、' + cases.length + '件の質問を検証しました。');
+  console.log(pages.size + 'ページ、' + count + '項目、' + cases.length + '件の質問と' + conversations.length + '言語の連続質問を検証しました。');
 }
 check().catch(error => { console.error(error); process.exitCode = 1; });

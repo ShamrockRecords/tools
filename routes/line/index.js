@@ -4,6 +4,8 @@ const line = require('@line/bot-sdk');
 const access = require('../../modules/auth/paid_tool_access');
 
 const { makeReplyContent } = require('../../modules/line/manual_reply');
+const { createConversationHandler } = require('../../modules/line/conversation');
+const handleMessage = createConversationHandler();
 
 const wrap = fn => (...args) => fn(...args).catch(args[2]) ;
 
@@ -25,14 +27,12 @@ router.post('/webhook', function(req, res, next) {
 
         for (const event of events) {
 
-            if (event.type === 'message' && event.message?.type === 'text' && event.message.text.length <= 50000) {
-                
-                let content = await makeReplyContent(event.message.text) ;
-                
-                await bot.replyMessage ({ replyToken: event.replyToken, messages: [{
-                    type: 'text',
-                    text: content,
-                }] }) ;
+            if (event.type === 'message' && event.message?.type === 'text' &&
+                typeof event.message.text === 'string' && event.message.text.length <= 50000) {
+                await handleMessage(event, text => bot.replyMessage({
+                    replyToken: event.replyToken,
+                    messages: [{ type: 'text', text }],
+                }));
             }
         }
     } catch (e) {
