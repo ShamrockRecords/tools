@@ -349,8 +349,9 @@ UIDと`signup-gift-v1`から決まるIDを使い、grantと付与台帳を同一
 - 通常の一斉メールにも管理者セッションに紐づくCSRFトークンを必須とします。
 - 管理画面などの通常リクエストは1MBを上限とします。大きな字幕を扱う`/srt2csv`・`/yomifuri`・`/yomifuri_ex`・`/jimakueditor`・`/jimakueditor4file`は従来の100MBを維持します。Mojidas APIの専用制限は変更しません。
 - 費用が発生する`/youyaku`は2段階認証済みの管理者だけが利用できます。管理ログイン後に要約画面を開いてください。画面からの送信にはセッションに紐づくCSRFトークンを付けます。入力は本文合計50,000文字・指示2,000文字まで、出力は2,048トークンまで、外部接続は30秒で打ち切ります。要約とLINEデバッグは共通でIPごとに1時間120リクエストまでです。複数プロセスではそれぞれの上限になります。
-- `/line/webhook`と`/lineKyodoshi/webhook`は、それぞれ`LINE_CHANNEL_SECRET`と`LINE_KYODOSHI_CHANNEL_SECRET`を使い、受信した生の本文と`x-line-signature`の署名を検証します。秘密鍵未設定・署名なし・本文改変は拒否します。LINE SDK 11の返信APIへ移行しました。
-- `/line/debug`と`/lineKyodoshi/debug`も管理者認証・CSRF確認を必須にしました。デバッグ呼び出しは要約画面で発行する`X-CSRF-Token`を同じセッションで使用してください。
+- `/line/webhook`は、`LINE_CHANNEL_SECRET`を使い、受信した生の本文と`x-line-signature`の署名を検証します。秘密鍵未設定・署名なし・本文改変は拒否します。LINE SDK 11の返信APIへ移行しました。
+- `/line/debug`には管理者認証とCSRF確認が必要です。デバッグ呼び出しは要約画面で発行する`X-CSRF-Token`を同じセッションで使用してください。
+- `/lineKyodoshi/webhook`と`/lineKyodoshi/debug`の受付は終了しました。どちらも404を返します。
 
 検証コマンドは`npm test`、`npm run test:business-inquiry`、`npm audit`です。`npm run test:security`では外部API・LINE返信を置き換えて通常利用と不正アクセスの拒否を確認します。実メール送信・実課金・本番データの変更は行いません。
 

@@ -100,6 +100,10 @@
 		"unlimited": "利用上限の設定なし",
 		"usageLimit": "設定された利用上限：{hours}時間"
 	},
+	"lineManual": {
+		"clarify": "お使いの端末（iPhone・Android・Mac・Windows）と、知りたい操作や画面の項目名を教えてください。",
+		"unavailable": "現在マニュアルを検索できません。時間をおいてもう一度お試しください。"
+	},
 	"mojidasIntroDescription": "動画・音声ファイルの文字起こしから、認識結果の編集、字幕ファイルの書き出しまで。Mac・Windows対応の音声認識アプリ「Mojidas」もご利用ください。",
 	"mojidasIntroHeading": "文字起こし・字幕づくりに、Mojidas",
 	"mojidasIntroLink": "Mojidas公式サイトへ（新しいタブ）",

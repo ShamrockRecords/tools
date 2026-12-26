@@ -14,6 +14,8 @@ process.env.LINE_CHANNEL_SECRET = 'fixture-line-secret';
 process.env.LINE_KYODOSHI_CHANNEL_SECRET = 'fixture-kyodoshi-secret';
 process.env.LINE_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
 process.env.LINE_KYODOSHI_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
+process.env.OPEN_AI_KEY = 'fixture-no-network';
+process.env.OPEN_AI_MODEL = 'fixture';
 const app = require('../app');
 
 function request(server, path, { method = 'GET', body, cookie, headers = {}, raw } = {}) {
@@ -47,14 +49,23 @@ async function main() {
   const originalReply = line.messagingApi.MessagingApiClient.prototype.replyMessage;
   const originalFetch = global.fetch;
   const replies = [];
-  global.fetch = async () => ({ json: async () => ({ choices: [{ message: { content: 'LINEのテスト結果' } }] }) });
+  global.fetch = async (url, options) => {
+    if (url === 'https://service.udtalk.jp/apps/udtalk-app/assets/search-index.js') {
+      return new Response('window.manualTopics = [["logs.html#formats-android","会話ログ","会話ログを共有する","メニューで共有を選びます。","Android"]];');
+    }
+    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    const { messages } = JSON.parse(options.body);
+    assert.equal(JSON.parse(messages.at(-1).content).items[0].tag, 'Android');
+    const content = JSON.stringify({ answer: 'LINEのテスト結果', sources: [0] });
+    return Response.json({ choices: [{ message: { content } }] });
+  };
   line.messagingApi.MessagingApiClient.prototype.replyMessage = async function(payload) { replies.push(payload); };
   const server = app.listen(0, '127.0.0.1'); await once(server, 'listening');
   try {
     assert.equal((await request(server, '/youyaku')).status, 302);
     assert.equal((await request(server, '/youyaku/data', { method: 'POST', body: { lines: ['x'], command: 'x' }, headers: { Referer: 'http://localhost:3000.attacker.invalid' } })).status, 401);
     assert.equal(apiCalls, 0);
-    for (const path of ['/line/debug', '/lineKyodoshi/debug']) assert.equal((await request(server, path, { method: 'POST', body: { prompt: 'test' } })).status, 401);
+    assert.equal((await request(server, '/line/debug', { method: 'POST', body: { prompt: 'test' } })).status, 401);
     let response = await request(server, '/admin/login', { method: 'POST', body: { email: process.env.ADMIN_EMAIL, password: 'fixture-password-security' } });
     let cookie = response.cookie;
     response = await request(server, '/admin', { cookie });
@@ -74,15 +85,26 @@ async function main() {
     assert.equal((await request(server, '/admin/login', { method: 'POST', body: { password: 'x'.repeat(1024 * 1024) } })).status, 413);
     // 大きな字幕を使う既存経路では1MB制限を適用しない。
     assert.notEqual((await request(server, '/srt2csv/not-found', { method: 'POST', body: { data: 'x'.repeat(1024 * 1024) } })).status, 413);
-    for (const [path, secret] of [['/line/webhook', process.env.LINE_CHANNEL_SECRET], ['/lineKyodoshi/webhook', process.env.LINE_KYODOSHI_CHANNEL_SECRET]]) {
-      const raw = JSON.stringify({ events: [{ type: 'message', replyToken: 'fixture-reply', message: { type: 'text', text: 'hello' } }] });
-      assert.equal((await request(server, path, { method: 'POST', raw })).status, 403);
-      const signature = crypto.createHmac('sha256', secret).update(raw).digest('base64');
-      assert.equal((await request(server, path, { method: 'POST', raw: raw + ' ', headers: { 'x-line-signature': signature } })).status, 403);
-      assert.equal((await request(server, path, { method: 'POST', raw, headers: { 'x-line-signature': signature } })).status, 200);
-    }
-    assert.equal(replies.length, 2);
-    assert.equal(replies[0].messages[0].text, 'LINEのテスト結果');
+    const raw = JSON.stringify({ events: [{ type: 'message', replyToken: 'fixture-reply', message: { type: 'text', text: 'Androidで会話ログを共有するには？' } }] });
+    const signedHeaders = secret => ({ 'x-line-signature': crypto.createHmac('sha256', secret).update(raw).digest('base64') });
+
+    // 廃止した経路は、旧チャネルの署名や管理者セッションが有効でも受け付けない。
+    assert.equal((await request(server, '/lineKyodoshi/webhook', {
+      method: 'POST', raw, headers: signedHeaders(process.env.LINE_KYODOSHI_CHANNEL_SECRET),
+    })).status, 404);
+    assert.equal((await request(server, '/lineKyodoshi/debug', {
+      method: 'POST', cookie, headers, body: { prompt: 'test' },
+    })).status, 404);
+    assert.equal(replies.length, 0);
+
+    const path = '/line/webhook';
+    const lineHeaders = signedHeaders(process.env.LINE_CHANNEL_SECRET);
+    assert.equal((await request(server, path, { method: 'POST', raw })).status, 403);
+    assert.equal((await request(server, path, { method: 'POST', raw: raw + ' ', headers: lineHeaders })).status, 403);
+    assert.equal((await request(server, path, { method: 'POST', raw, headers: lineHeaders })).status, 200);
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].messages[0].text,
+      'LINEのテスト結果\n\nAndroid · 会話ログを共有する\nhttps://service.udtalk.jp/apps/udtalk-app/logs.html?lang=ja#formats-android');
     for (let i = 2; i < 120; i++) assert.equal((await request(server, '/youyaku/data', { method: 'POST', cookie, body, headers })).status, 200);
     assert.equal((await request(server, '/youyaku/data', { method: 'POST', cookie, body, headers })).status, 429);
     console.log('セキュリティ検証: IP偽装、認証、CSRF、入力制限、利用回数制限、LINE署名とSDK返信を確認（外部通信なし）');

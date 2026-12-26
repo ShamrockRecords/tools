@@ -66,7 +66,6 @@ var appMapIndexRouter = require('./routes/appMap/index');
 var localeChangeRouter = require('./routes/localeChange');
 var youyakuIndexRouter = require('./routes/youyaku/index');
 var lineIndexRouter = require('./routes/line/index');
-var lineKyodoshiIndexRouter = require('./routes/lineKyodoshi/index');
 var adminRouter = require('./routes/admin');
 var mojidasApiRouter = require('./routes/api/mojidas');
 var createMojidasStripeWebhookHandler = require('./modules/billing/mojidas_stripe_billing')
@@ -90,7 +89,7 @@ app.locals.udtalkClaimEmailVerification = new (require('./modules/udtalk/claim_e
   persistent: process.env.NODE_ENV !== 'test',
 });
 // 緊急停止用の入口。通常ログイン復旧後も旧Cookieの署名世代は戻さない。
-app.use(['/admin', '/youyaku', '/line/debug', '/lineKyodoshi/debug'],
+app.use(['/admin', '/youyaku', '/line/debug'],
   require('./modules/auth/admin_access_control').blockSuspendedAdminAccess);
 
 // 公開申請の緊急停止用入口。通常時はルーターでメール確認を必須にする。
@@ -196,7 +195,7 @@ for (const routePath of largeFilePaths) {
 }
 // LINE署名検証に使う受信時のバイト列を保持する。
 app.use(express.json({ limit: '1mb', verify(req, res, buffer) {
-  if (/^\/line(?:Kyodoshi)?\/webhook\/?$/.test(req.path)) req.lineRawBody = buffer;
+  if (/^\/line\/webhook\/?$/.test(req.path)) req.lineRawBody = buffer;
 } }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
 
@@ -226,8 +225,6 @@ app.use('/locale_change', localeChangeRouter);
 app.use('/youyaku', require('./modules/auth/admin_second_factor').adminActivity, youyakuIndexRouter);
 app.use('/line/debug', require('./modules/auth/admin_second_factor').adminActivity);
 app.use('/line', lineIndexRouter);
-app.use('/lineKyodoshi/debug', require('./modules/auth/admin_second_factor').adminActivity);
-app.use('/lineKyodoshi', lineKyodoshiIndexRouter);
 app.use('/partners', require('./routes/partners').createPartnerRouter());
 app.use('/corporate', require('./routes/corporate').createCorporateRouter());
 const { AdminChallengeStore, adminActivity } = require('./modules/auth/admin_second_factor');

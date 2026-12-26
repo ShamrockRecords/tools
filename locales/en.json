@@ -100,6 +100,10 @@
 		"unlimited": "No configured usage limit",
 		"usageLimit": "Configured usage limit: {hours} hours"
 	},
+	"lineManual": {
+		"clarify": "Please tell me your device (iPhone, Android, Mac or Windows) and the action or screen item you need help with.",
+		"unavailable": "The guide search is temporarily unavailable. Please try again later."
+	},
 	"mojidasIntroDescription": "Transcribe video and audio files, edit transcripts, and export subtitle files with Mojidas, a speech recognition app for Mac and Windows.",
 	"mojidasIntroHeading": "Transcription and subtitles with Mojidas",
 	"mojidasIntroLink": "Visit Mojidas (opens in a new tab)",

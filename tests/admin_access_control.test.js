@@ -15,7 +15,6 @@ process.env.SENDGRID_API_KEY = '';
 process.env.ADMIN_EMAIL = 'fixture@example.invalid';
 process.env.SESSION_SECRET = 'isolated-containment-test-secret';
 process.env.LINE_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
-process.env.LINE_KYODOSHI_CHANNEL_ACCESS_TOKEN = 'fixture-no-network';
 const app = require('../app');
 
 async function restoredRoutes() {
@@ -31,9 +30,8 @@ async function restoredRoutes() {
       assert.equal((await request(server, path)).status, 302, '管理機能にはログインが必要');
     }
     assert.equal((await request(server, '/youyaku')).status, 302);
-    for (const path of ['/line/debug', '/lineKyodoshi/debug']) {
-      assert.equal((await request(server, path, { method: 'POST', body: {} })).status, 401);
-    }
+    assert.equal((await request(server, '/line/debug', { method: 'POST', body: {} })).status, 401);
+    assert.equal((await request(server, '/lineKyodoshi/debug', { method: 'POST', body: {} })).status, 404);
     assert.equal(sideEffects, 0);
     for (const path of ['/partners', '/corporate']) assert.equal((await request(server, path)).status, 200);
     assert.equal((await request(server, '/udtalk/word-account-claim')).status, 200);
