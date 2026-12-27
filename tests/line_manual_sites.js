@@ -16,15 +16,22 @@ const load = createIndexStore({ request: async url => {
   return new Response(fs.readFileSync(path.join(roots[match[1]], match[2])));
 } });
 
+function manualLink(reply) {
+  const videos = reply.split('\n').filter(line => line.startsWith('https://www.youtube.com/'));
+  assert.ok(videos.length <= 1);
+  return reply.split('\n').filter(line => line.startsWith('https://service.udtalk.jp/')).at(-1);
+}
+
 async function check() {
   const pages = new Map();
   let count = 0;
+  let clips = 0;
   const structure = {};
   for (const lang of ['ja', 'en', 'zh-Hans', 'zh-Hant', 'ko']) {
     for (const edition of ['app', 'pc']) {
       const topics = await load(edition, lang);
       assert.ok(topics.length, edition + '/' + lang);
-      const keys = topics.map(t => [t.path, ['iOS', 'Android', 'Mac', 'Windows'].includes(t.tag) ? t.tag : '']);
+      const keys = topics.map(t => [t.path, t.video, ['iOS', 'Android', 'Mac', 'Windows'].includes(t.tag) ? t.tag : '']);
       if (lang === 'ja') structure[edition] = keys;
       else assert.deepEqual(keys, structure[edition]);
       for (const topic of topics) {
@@ -38,6 +45,12 @@ async function check() {
         assert.ok(page.includes('lang="' + lang + '"'), file);
         assert.ok(page.includes('assets/search-index.js'), file);
         if (url.hash) assert.ok(page.includes('id="' + url.hash.slice(1) + '"'), topic.url);
+        if (topic.video) {
+          const link = new URL(topic.video);
+          assert.equal(link.origin, 'https://www.youtube.com');
+          assert.ok(page.includes('watch?v=' + link.searchParams.get('v') + '&amp;t='), topic.video);
+          clips++;
+        }
         count++;
       }
     }
@@ -63,7 +76,7 @@ async function check() {
   ];
   for (const [prompt, expected] of cases) {
     const reply = await makeReplyContent(prompt, { load, env: {} });
-    assert.ok(reply.endsWith(expected), prompt + ' → ' + reply.slice(-120));
+    assert.ok(manualLink(reply).endsWith(expected), prompt + ' → ' + reply.slice(-120));
   }
   // 同じ質問者がOSや機能名を省いても、各言語の現行の見出しへ案内できることを確認する。
   const conversations = [
@@ -83,16 +96,27 @@ async function check() {
       return answer;
     };
     const base = '/udtalk-app/' + (lang === 'ja' ? 'logs.html?lang=ja' : lang + '/logs.html');
-    assert.ok((await ask(first)).endsWith(base + '#formats-android'), first);
-    assert.ok((await ask(follow)).endsWith(base + '#formats-translation'), follow);
+    assert.ok(manualLink(await ask(first)).endsWith(base + '#formats-android'), first);
+    assert.ok(manualLink(await ask(follow)).endsWith(base + '#formats-translation'), follow);
     if (lang === 'ja') {
-      assert.ok((await ask('iPhoneでは？')).endsWith(base + '#formats-ios'));
+      assert.ok(manualLink(await ask('iPhoneでは？')).endsWith(base + '#formats-ios'));
       assert.ok((await ask('録音するには？')).includes('/recording.html?lang=ja#'));
-      assert.ok((await ask('Windowsで音声認識を始めるには？')).endsWith('/udtalk-pc/speech/index.html?lang=ja#start'));
+      assert.ok(manualLink(await ask('Windowsで音声認識を始めるには？')).endsWith('/udtalk-pc/speech/index.html?lang=ja#start'));
     }
+  }
+  for (const [prompt, video] of [
+    ['iPhoneで音声認識を開始する', 'rO2VJAhn3WU'],
+    ['iPhoneでトークに参加する', '4iwvHEMKIbc'],
+    ['Windowsで新しい発話のショートカットは？', 'pBgmryaE0Yw'],
+    ['Androidで会話ログを共有したい', ''],
+    ['Macで字幕出力する方法', ''],
+  ]) {
+    const reply = await makeReplyContent(prompt, { load, env: {} });
+    const links = reply.split('\n').filter(line => line.startsWith('https://www.youtube.com/'));
+    assert.deepEqual(links.map(url => new URL(url).searchParams.get('v')), video ? [video] : [], prompt);
   }
   const unrelated = await makeReplyContent('今日の天気はどうですか', { load, env: {} });
   assert.match(unrelated, /知りたい操作/);
-  console.log(pages.size + 'ページ、' + count + '項目、' + cases.length + '件の質問と' + conversations.length + '言語の連続質問を検証しました。');
+  console.log(pages.size + 'ページ、' + count + '項目、動画付き' + clips + '項目、' + cases.length + '件の質問と' + conversations.length + '言語の連続質問を検証しました。');
 }
 check().catch(error => { console.error(error); process.exitCode = 1; });

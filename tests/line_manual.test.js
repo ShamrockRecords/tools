@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createIndexStore, parseIndex, topicUrl } = require('../modules/line/manual_index');
 const { question, rankTopics } = require('../modules/line/manual_search');
-const { makeReplyContent } = require('../modules/line/manual_reply');
+const { makeReplyContent, prepareReply } = require('../modules/line/manual_reply');
 
 const serialize = rows => 'window.manualTopics = ' + JSON.stringify(rows) + ';\n';
 const android = ['logs.html#formats-android', '会話ログ', '会話ログを共有する', '原文を共有します。', 'Android'];
@@ -125,4 +125,45 @@ test('初回取得失敗や過大なデータは検索不能として案内し�
     assert.match(reply, /検索できません/);
     assert.ok(reply.endsWith('/udtalk-pc/index.html?lang=ja'));
   }
+});
+
+test('旧索引と動画付きの索引を混在でき、不正な動画情報は本文を残して無視する', () => {
+  const good = ['A_b-1234567', 45];
+  const bad = [null, 'https://example.org/', ['A_b-1234567', -1], ['A_b-1234567', 1.5],
+    ['A_b-1234567', '2'], ['A_b-1234567', 86400], ['A_b-1234567', 1, 2],
+    ['X'.repeat(12), 45], ['x?foo=12345', 0], ['https://abc', 1]];
+  const topics = parseIndex(serialize([ios, [...android, good], ...bad.map(clip => [...android, clip])]), 'app', 'ja');
+  assert.equal(topics.length, 2 + bad.length);
+  assert.equal(topics[0].video, undefined);
+  assert.equal(topics[1].video, 'https://www.youtube.com/watch?v=A_b-1234567&t=45s');
+  assert.ok(topics.slice(2).every(topic => topic.body === android[3] && !topic.video));
+});
+
+test('引用項目にある動画だけを最大1本添え、AI入力や会話履歴には動画を残さない', async () => {
+  const rows = serialize([
+    [...android, ['video-one_1', 21]],
+    ['logs.html#export', '会話ログ', '会話ログを送信する', '会話ログを共有します。', 'Android', ['video-two_2', 75]],
+    ['logs.html#past', '会話ログ', '過去の会話ログ', '会話ログを確認します。', 'Android'],
+  ]);
+  const load = async (edition, lang) => parseIndex(rows, edition, lang);
+  const prompt = 'Androidで会話ログを共有する';
+  const ask = sources => prepareReply(prompt, {
+    load, env, request: async (url, params) => {
+      assert.doesNotMatch(params.body, /video-one|video-two|youtube\.com/);
+      const data = JSON.parse(JSON.parse(params.body).messages.at(-1).content);
+      const ids = sources.map(title => data.items.find(row => row.title === title).id);
+      return response({ answer: '操作を確認してください。', sources: ids });
+    },
+  });
+  const both = await ask(['会話ログを送信する', android[2]]);
+  assert.match(both.text, /#export/);
+  assert.match(both.text, /#formats-android/);
+  assert.equal(both.text.match(/youtube\.com/g).length, 1);
+  assert.ok(both.text.endsWith('watch?v=video-one_1&t=21s'));
+  assert.doesNotMatch(JSON.stringify(both.turn), /関連動画|video-one|video-two|youtube\.com/);
+  assert.ok((await ask(['会話ログを送信する'])).text.endsWith('watch?v=video-two_2&t=75s'));
+  assert.doesNotMatch((await ask(['過去の会話ログ'])).text, /youtube\.com/);
+  assert.doesNotMatch((await ask([])).text, /youtube\.com/);
+  const fallback = await makeReplyContent(prompt, { load, env: {} });
+  assert.match(fallback, /関連動画（YouTube）\nhttps:\/\/www\.youtube\.com\/watch\?v=video-one_1&t=21s$/);
 });

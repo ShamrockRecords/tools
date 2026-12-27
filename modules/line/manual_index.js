@@ -24,6 +24,15 @@ function topicUrl(edition, language, path = 'index.html') {
   return url.href;
 }
 
+// 動画の有無でマニュアル本文の検索可否を変えない。URLは固定の配信先から組み立てる。
+function videoUrl(clip) {
+  if (!Array.isArray(clip) || clip.length !== 2) return;
+  const [id, seconds] = clip;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(id) ||
+      !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 86400) return;
+  return 'https://www.youtube.com/watch?v=' + id + '&t=' + seconds + 's';
+}
+
 function parseIndex(source, edition, language) {
   // ファイルをスクリプトとして実行しない。代入文の右辺にあるJSON配列だけを受け付ける。
   const prefix = 'window.manualTopics = ';
@@ -32,11 +41,12 @@ function parseIndex(source, edition, language) {
   const rows = JSON.parse(data.slice(prefix.length, -1));
   if (!Array.isArray(rows) || !rows.length || rows.length > 10000) throw new Error('検索項目の件数が不正です');
   const topics = rows.map(row => {
-    if (!Array.isArray(row) || row.length !== 5 || row.some(value => typeof value !== 'string') ||
+    if (!Array.isArray(row) || (row.length !== 5 && row.length !== 6) ||
+        row.slice(0, 5).some(value => typeof value !== 'string') ||
         !row[1].trim() || !row[2].trim() || row[0].length > 240 || row[1].length > 256 ||
         row[2].length > 256 || row[3].length > 16000 || row[4].length > 60) throw new Error('検索項目が不正です');
     const [path, page, title, body, tag] = row;
-    return { edition, path, page, title, body, tag, url: topicUrl(edition, language, path) };
+    return { edition, path, page, title, body, tag, url: topicUrl(edition, language, path), video: videoUrl(row[5]) };
   });
   if (!topics.some(topic => topic.body.trim())) throw new Error('説明文がありません');
   return topics;

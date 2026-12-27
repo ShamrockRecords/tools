@@ -98,7 +98,10 @@ async function prepareReply(prompt, { load = loadIndex, request = fetch, env = p
   const references = result.topics.map(({ edition, path, tag, title }) => ({ edition, path, tag, title }));
   // 履歴にはLINEの送信者情報、索引の本文一式や参照URLを含めない。
   const answer = result.text.replace(/^https:\/\/.*$/gm, '').trim();
-  return { text: result.text, turn: { question: text, answer, language, os, editions, watch, resume, references } };
+  // 実際に案内する項目の中から、検索の関連度が最も高い動画だけを添える。
+  const best = result.topics.filter(topic => topic.video).sort((a, b) => b.score - a.score)[0];
+  const reply = best ? format(result.text, [copy[language].video + '\n' + best.video]) : result.text;
+  return { text: reply, turn: { question: text, answer, language, os, editions, watch, resume, references } };
 }
 
 // 管理者の動作確認はLINEの履歴に接続しない。
